@@ -221,3 +221,14 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Volentra project
+*.db
+*.sqlite
+*.sqlite3
+
+# Local environment variables
+.env
+
+# IDE settings (optional)
+.vscode/
