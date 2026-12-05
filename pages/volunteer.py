@@ -249,7 +249,7 @@ else:
                                     "opportunity_title": opp["title"],
                                     "ngo_name": opp["ngo_name"],
                                     "match_score": score,
-                                    "status": "Submitted",
+                                    "status": "Pending",
                                 }
                             )
                             st.rerun()
@@ -265,12 +265,12 @@ else:
                     "Opportunity": application["opportunity_title"],
                     "Organization": application["ngo_name"],
                     "Match score": f"{application['match_score']}%",
-                    "Status": application.get("status", "Submitted"),
+                    "Status": application.get("status", "Pending"),
                 }
                 for application in volunteer_applications
             ]
             st.dataframe(
                 application_rows,
                 hide_index=True,
-                alt="Your submitted volunteer applications and their current review status",
+                alt="Your volunteer applications and their current review status",
             )

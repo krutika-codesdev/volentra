@@ -37,6 +37,8 @@ CAUSE_OPTIONS = [
     "Technology",
 ]
 
+APPLICATION_STATUSES = ["Pending", "Accepted", "Rejected"]
+
 
 def init_state():
     if "ngos" not in st.session_state:
@@ -118,7 +120,7 @@ else:
     ngo_opps = [o for o in opportunities if o["ngo_name"] == current_ngo["name"]]
     ngo_opp_ids = {o["id"] for o in ngo_opps}
     ngo_applications = [a for a in applications if a["opportunity_id"] in ngo_opp_ids]
-    pending_applications = sum(a.get("status", "Submitted") == "Submitted" for a in ngo_applications)
+    pending_applications = sum(a.get("status", "Pending") == "Pending" for a in ngo_applications)
     metric_col1, metric_col2, metric_col3 = st.columns(3)
     metric_col1.metric("Published opportunities", len(ngo_opps))
     metric_col2.metric("Applications received", len(ngo_applications))
@@ -239,21 +241,19 @@ else:
                                         f"**{application['volunteer_name']}** · "
                                         f"{application['match_score']}% match"
                                     )
+                                    current_status = application.get("status", "Pending")
+                                    if current_status not in APPLICATION_STATUSES:
+                                        current_status = "Pending"
                                     applicant_col.caption(
-                                        f"Current status: {application.get('status', 'Submitted')}"
+                                        f"Current status: {current_status}"
                                     )
                                     with status_col.form(
                                         f"review_{opportunity['id']}_{application['volunteer_id']}"
                                     ):
                                         updated_status = st.selectbox(
                                             "Application status",
-                                            ["Submitted", "In Review", "Accepted", "Declined"],
-                                            index=[
-                                                "Submitted",
-                                                "In Review",
-                                                "Accepted",
-                                                "Declined",
-                                            ].index(application.get("status", "Submitted")),
+                                            APPLICATION_STATUSES,
+                                            index=APPLICATION_STATUSES.index(current_status),
                                             key=f"status_{opportunity['id']}_{application['volunteer_id']}",
                                         )
                                         if st.form_submit_button("Save status"):
