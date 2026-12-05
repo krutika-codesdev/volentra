@@ -6,7 +6,6 @@ CREATE TABLE IF NOT EXISTS volunteers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     email TEXT UNIQUE NOT NULL,
-    password TEXT NOT NULL,
     skills TEXT,
     interests TEXT,
     location TEXT,
@@ -18,7 +17,6 @@ CREATE TABLE IF NOT EXISTS ngos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     email TEXT UNIQUE NOT NULL,
-    password TEXT NOT NULL,
     location TEXT,
     cause TEXT,
     mission_description TEXT
