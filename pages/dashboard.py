@@ -11,7 +11,16 @@ from backend.application_service import (
     update_application_status,
 )
 from database import db
+from ui.theme import (
+    inject_theme,
+    render_feedback,
+    render_hero,
+    render_kpi,
+    render_sidebar_brand,
+)
 
+inject_theme()
+render_sidebar_brand()
 
 applications = list_applications()
 
@@ -95,81 +104,89 @@ database_is_empty = (
     and not applications
 )
 
-st.title("Impact Dashboard")
-st.caption("A snapshot of volunteer engagement and opportunity activity.")
+render_hero(
+    "Impact dashboard",
+    "A clear view of volunteer engagement, published opportunities, and completed community work.",
+    eyebrow="Community impact, in focus",
+)
 
 status_notice = st.session_state.pop("dashboard_status_notice", None)
 if status_notice:
-    st.success(status_notice)
+    render_feedback("success", status_notice)
 
 if database_is_empty:
     st.info("There is no database data to display yet.")
-    if st.button("Seed sample demo data"):
+    if st.button("Seed sample demo data", type="primary"):
         seed_sample_applications()
         st.rerun()
 
 accepted_count = sum(
     application.status.value == "Accepted" for application in applications
 )
-metric_columns = st.columns(5)
-metric_columns[0].metric(
-    "Total Opportunities",
-    dashboard_counts["total_opportunities"],
+metric_values = (
+    ("Total opportunities", dashboard_counts["total_opportunities"]),
+    ("Total applications", len(applications)),
+    ("Accepted applications", accepted_count),
+    ("Completed activities", dashboard_counts["completed_activities"]),
+    (
+        "Completed volunteer hours",
+        f"{dashboard_counts['volunteer_hours']:,.15g}",
+    ),
 )
-metric_columns[1].metric("Total Applications", len(applications))
-metric_columns[2].metric("Accepted Applications", accepted_count)
-metric_columns[3].metric(
-    "Completed Activities",
-    dashboard_counts["completed_activities"],
-)
-metric_columns[4].metric(
-    "Completed Volunteer Hours",
-    f"{dashboard_counts['volunteer_hours']:,.15g}",
-)
-st.divider()
+with st.grid("auto", min_column_width=175, gap="small"):
+    for label, value in metric_values:
+        render_kpi(label, value)
 
-st.subheader("Application workflow")
-status_filter = st.selectbox(
-    "Filter applications by status",
-    options=("All statuses",) + APPLICATION_STATUSES,
-)
-
-if applications:
-    application_by_id = {
-        application.application_id: application for application in applications
-    }
-    workflow_columns = st.columns([2, 1, 1])
-    selected_application_id = workflow_columns[0].selectbox(
-        "Application",
-        options=list(application_by_id),
-        format_func=lambda application_id: (
-            f"{application_by_id[application_id].volunteer_name} — "
-            f"{application_by_id[application_id].opportunity_title} "
-            f"({application_by_id[application_id].status.value})"
-        ),
-    )
-    new_status = workflow_columns[1].selectbox(
-        "Change status to",
-        options=APPLICATION_STATUSES,
-        key="dashboard_new_application_status",
+with st.container(border=True):
+    st.subheader("Application workflow")
+    status_filter = st.selectbox(
+        "Filter applications by status",
+        options=("All statuses",) + APPLICATION_STATUSES,
     )
 
-    if workflow_columns[2].button("Update status", width="stretch"):
-        try:
-            updated_application = update_application_status(
-                selected_application_id,
-                new_status,
-            )
-        except (ApplicationNotFoundError, ValueError) as error:
-            st.error(str(error))
-        else:
-            st.session_state["dashboard_status_notice"] = (
-                f"{updated_application.volunteer_name}'s application is "
-                f"{updated_application.status.value}."
-            )
-            st.rerun()
-else:
-    st.info("No applications are available for status review.")
+    if applications:
+        application_by_id = {
+            application.application_id: application for application in applications
+        }
+        workflow_columns = st.columns(
+            [2, 1, 1],
+            vertical_alignment="bottom",
+        )
+        selected_application_id = workflow_columns[0].selectbox(
+            "Application",
+            options=list(application_by_id),
+            format_func=lambda application_id: (
+                f"{application_by_id[application_id].volunteer_name} — "
+                f"{application_by_id[application_id].opportunity_title} "
+                f"({application_by_id[application_id].status.value})"
+            ),
+        )
+        new_status = workflow_columns[1].selectbox(
+            "Change status to",
+            options=APPLICATION_STATUSES,
+            key="dashboard_new_application_status",
+        )
+
+        if workflow_columns[2].button(
+            "Update status",
+            type="primary",
+            width="stretch",
+        ):
+            try:
+                updated_application = update_application_status(
+                    selected_application_id,
+                    new_status,
+                )
+            except (ApplicationNotFoundError, ValueError) as error:
+                render_feedback("error", str(error))
+            else:
+                st.session_state["dashboard_status_notice"] = (
+                    f"{updated_application.volunteer_name}'s application is "
+                    f"{updated_application.status.value}."
+                )
+                st.rerun()
+    else:
+        st.info("No applications are available for status review.")
 
 status_counts = {
     status: sum(application.status.value == status for application in applications)
@@ -183,8 +200,23 @@ with chart_column:
             {"Status": status, "Applications": count}
             for status, count in status_counts.items()
         ]
-    ).set_index("Status")
-    st.bar_chart(status_chart)
+    )
+    st.echarts_chart(
+        {
+            "dataset": {"source": status_chart},
+            "tooltip": {"trigger": "axis"},
+            "xAxis": {"type": "category"},
+            "yAxis": {"type": "value", "minInterval": 1},
+            "series": [
+                {
+                    "type": "bar",
+                    "encode": {"x": "Status", "y": "Applications"},
+                    "label": {"show": True, "position": "top"},
+                }
+            ],
+        },
+        alt="Application counts across pending, accepted, and rejected statuses",
+    )
 
 with opportunity_column:
     st.subheader("Opportunities")
@@ -193,16 +225,18 @@ with opportunity_column:
             pd.DataFrame(opportunity_rows),
             hide_index=True,
             width="stretch",
+            alt="Published opportunities and their application counts",
         )
     else:
         st.info("No opportunities have been published yet.")
 
-st.subheader("Completed Activities")
+st.subheader("Completed activities")
 if activity_rows:
     st.dataframe(
         pd.DataFrame(activity_rows),
         hide_index=True,
         width="stretch",
+        alt="Recorded completed volunteer activities and contributed hours",
     )
 else:
     st.info("No completed volunteer activities have been recorded yet.")
@@ -228,6 +262,7 @@ if visible_applications:
         application_rows,
         hide_index=True,
         width="stretch",
+        alt="Applications with volunteer, opportunity, status, and update date",
     )
 else:
     st.info("No applications match this status filter.")
