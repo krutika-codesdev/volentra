@@ -10,12 +10,14 @@ from backend.application_service import (
     seed_sample_applications,
     update_application_status,
 )
-from database.db import get_connection, init_db
+from database import db
 
 
-init_db()
+if not st.session_state.get("dashboard_database_initialized", False):
+    db.init_db()
+    st.session_state["dashboard_database_initialized"] = True
 
-connection = get_connection()
+connection = db.get_connection()
 try:
     dashboard_counts = dict(
         connection.execute(
@@ -31,7 +33,11 @@ try:
                     WHERE completion_status = 'Completed'
                 ) AS completed_activities,
                 COALESCE(
-                    (SELECT SUM(hours_contributed) FROM contributions),
+                    (
+                        SELECT SUM(hours_contributed)
+                        FROM contributions
+                        WHERE completion_status = 'Completed'
+                    ),
                     0
                 ) AS volunteer_hours
             """
@@ -69,13 +75,13 @@ try:
                 volunteers.name AS Volunteer,
                 opportunities.title AS Opportunity,
                 contributions.activity_description AS Activity,
-                contributions.hours_contributed AS Hours,
-                contributions.completion_status AS Status,
+                contributions.hours_contributed AS "Completed Hours",
                 contributions.completed_at AS Completed
             FROM contributions
             JOIN applications ON applications.id = contributions.application_id
             JOIN volunteers ON volunteers.id = applications.volunteer_id
             JOIN opportunities ON opportunities.id = applications.opportunity_id
+            WHERE contributions.completion_status = 'Completed'
             ORDER BY contributions.id DESC
             """
         ).fetchall()
@@ -114,14 +120,14 @@ metric_columns[0].metric(
     dashboard_counts["total_opportunities"],
 )
 metric_columns[1].metric("Total Applications", len(applications))
-metric_columns[2].metric("Accepted Volunteers", accepted_count)
+metric_columns[2].metric("Accepted Applications", accepted_count)
 metric_columns[3].metric(
     "Completed Activities",
     dashboard_counts["completed_activities"],
 )
 metric_columns[4].metric(
-    "Volunteer Hours",
-    f"{dashboard_counts['volunteer_hours']:,.1f}",
+    "Completed Volunteer Hours",
+    f"{dashboard_counts['volunteer_hours']:,.15g}",
 )
 st.divider()
 
@@ -194,7 +200,7 @@ with opportunity_column:
     else:
         st.info("No opportunities have been published yet.")
 
-st.subheader("Activities")
+st.subheader("Completed Activities")
 if activity_rows:
     st.dataframe(
         pd.DataFrame(activity_rows),
@@ -202,7 +208,7 @@ if activity_rows:
         width="stretch",
     )
 else:
-    st.info("No volunteer activities have been recorded yet.")
+    st.info("No completed volunteer activities have been recorded yet.")
 
 st.subheader("Application records")
 visible_applications = [

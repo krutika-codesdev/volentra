@@ -68,11 +68,6 @@ class ApplicationAlreadyExistsError(ValueError):
     """Raised when a volunteer has already applied to an opportunity."""
 
 
-# The applications table has no timestamp or notes columns. Keep this optional
-# display metadata for the current process without treating it as persisted data.
-_APPLICATION_METADATA: dict[
-    tuple[Path, int], tuple[datetime, datetime, str | None]
-] = {}
 _INITIALIZED_DATABASES: set[Path] = set()
 
 
@@ -131,35 +126,51 @@ def _application_row(
             opportunities.title AS opportunity_title,
             volunteers.name AS volunteer_name,
             volunteers.email AS volunteer_email,
-            applications.status
+            applications.status,
+            application_metadata.created_at,
+            application_metadata.updated_at,
+            application_metadata.notes
         FROM applications
         JOIN volunteers ON volunteers.id = applications.volunteer_id
         JOIN opportunities ON opportunities.id = applications.opportunity_id
+        JOIN application_metadata
+            ON application_metadata.application_id = applications.id
         WHERE applications.id = ?
         """,
         (application_id,),
     ).fetchone()
 
 
+def _ensure_application_metadata(
+    connection: sqlite3.Connection,
+    application_id: int,
+) -> None:
+    """Create default metadata for an application missing a metadata row."""
+    now = datetime.now(timezone.utc).isoformat()
+    connection.execute(
+        """
+        INSERT OR IGNORE INTO application_metadata
+            (application_id, created_at, updated_at)
+        SELECT id, ?, ?
+        FROM applications
+        WHERE id = ?
+        """,
+        (now, now, application_id),
+    )
+
+
 def _to_application(row: sqlite3.Row) -> Application:
     """Convert a joined SQLite row to the service's public record type."""
-    database_path = Path(db.DB_PATH).resolve()
-    application_id = int(row["application_id"])
-    metadata_key = (database_path, application_id)
-    if metadata_key not in _APPLICATION_METADATA:
-        now = datetime.now(timezone.utc)
-        _APPLICATION_METADATA[metadata_key] = (now, now, None)
-    created_at, updated_at, notes = _APPLICATION_METADATA[metadata_key]
     return Application(
-        application_id=str(application_id),
+        application_id=str(row["application_id"]),
         opportunity_id=str(row["opportunity_id"]),
         opportunity_title=row["opportunity_title"],
         volunteer_name=row["volunteer_name"],
         volunteer_email=row["volunteer_email"],
         status=_normalize_status(row["status"]),
-        created_at=created_at,
-        updated_at=updated_at,
-        notes=notes,
+        created_at=datetime.fromisoformat(row["created_at"]),
+        updated_at=datetime.fromisoformat(row["updated_at"]),
+        notes=row["notes"],
     )
 
 
@@ -199,24 +210,39 @@ def list_applications(
 
     connection = db.get_connection()
     try:
-        rows = connection.execute(
-            f"""
-            SELECT
-                applications.id AS application_id,
-                applications.opportunity_id,
-                opportunities.title AS opportunity_title,
-                volunteers.name AS volunteer_name,
-                volunteers.email AS volunteer_email,
-                applications.status
-            FROM applications
-            JOIN volunteers ON volunteers.id = applications.volunteer_id
-            JOIN opportunities ON opportunities.id = applications.opportunity_id
-            {where_clause}
-            ORDER BY applications.id
-            """,
-            parameters,
-        ).fetchall()
-        return [_to_application(row) for row in rows]
+        with connection:
+            now = datetime.now(timezone.utc).isoformat()
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO application_metadata
+                    (application_id, created_at, updated_at)
+                SELECT id, ?, ? FROM applications
+                """,
+                (now, now),
+            )
+            rows = connection.execute(
+                f"""
+                SELECT
+                    applications.id AS application_id,
+                    applications.opportunity_id,
+                    opportunities.title AS opportunity_title,
+                    volunteers.name AS volunteer_name,
+                    volunteers.email AS volunteer_email,
+                    applications.status,
+                    application_metadata.created_at,
+                    application_metadata.updated_at,
+                    application_metadata.notes
+                FROM applications
+                JOIN volunteers ON volunteers.id = applications.volunteer_id
+                JOIN opportunities ON opportunities.id = applications.opportunity_id
+                JOIN application_metadata
+                    ON application_metadata.application_id = applications.id
+                {where_clause}
+                ORDER BY applications.id
+                """,
+                parameters,
+            ).fetchall()
+            return [_to_application(row) for row in rows]
     finally:
         connection.close()
 
@@ -311,12 +337,18 @@ def submit_application(
 
             now = datetime.now(timezone.utc)
             application_id = int(cursor.lastrowid)
-            _APPLICATION_METADATA[
-                (Path(db.DB_PATH).resolve(), application_id)
-            ] = (
-                now,
-                now,
-                (notes.strip() or None) if notes is not None else None,
+            connection.execute(
+                """
+                INSERT INTO application_metadata
+                    (application_id, created_at, updated_at, notes)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    application_id,
+                    now.isoformat(),
+                    now.isoformat(),
+                    (notes.strip() or None) if notes is not None else None,
+                ),
             )
             row = _application_row(connection, application_id)
             if row is None:
@@ -338,6 +370,7 @@ def update_application_status(
     connection = db.get_connection()
     try:
         with connection:
+            _ensure_application_metadata(connection, normalized_id)
             row = _application_row(connection, normalized_id)
             if row is None:
                 raise ApplicationNotFoundError(
@@ -349,6 +382,19 @@ def update_application_status(
                     f"Cannot change application status from "
                     f"{application.status.value} to {normalized_status.value}."
                 )
+            if (
+                application.status == ApplicationStatus.ACCEPTED
+                and normalized_status == ApplicationStatus.PENDING
+            ):
+                contribution = connection.execute(
+                    "SELECT 1 FROM contributions WHERE application_id = ?",
+                    (normalized_id,),
+                ).fetchone()
+                if contribution is not None:
+                    raise ValueError(
+                        "Cannot change an Accepted application to Pending "
+                        "while a contribution record exists."
+                    )
             if normalized_status == application.status:
                 return application
 
@@ -357,11 +403,13 @@ def update_application_status(
                 (normalized_status.value, normalized_id),
             )
             updated_at = datetime.now(timezone.utc)
-            metadata_key = (Path(db.DB_PATH).resolve(), normalized_id)
-            _APPLICATION_METADATA[metadata_key] = (
-                application.created_at,
-                updated_at,
-                application.notes,
+            connection.execute(
+                """
+                UPDATE application_metadata
+                SET updated_at = ?
+                WHERE application_id = ?
+                """,
+                (updated_at.isoformat(), normalized_id),
             )
             updated_row = _application_row(connection, normalized_id)
             if updated_row is None:
@@ -376,15 +424,38 @@ def _get_or_create_volunteer(
     name: str,
     email: str,
 ) -> sqlite3.Row:
-    """Return a volunteer row, inserting the stable sample identity if needed."""
-    connection.execute(
-        "INSERT OR IGNORE INTO volunteers (name, email) VALUES (?, ?)",
-        (name, email),
-    )
+    """Return a demo volunteer without reusing a conflicting real identity."""
     volunteer = connection.execute(
-        "SELECT id, name, email FROM volunteers WHERE email = ?",
+        """
+        SELECT id, name, email, skills, interests, location, availability
+        FROM volunteers
+        WHERE email = ?
+        """,
         (email,),
     ).fetchone()
+    if volunteer is not None and (
+        volunteer["name"] != name
+        or any(
+            volunteer[field] is not None
+            for field in ("skills", "interests", "location", "availability")
+        )
+    ):
+        raise RuntimeError(
+            f"Demo volunteer email {email!r} belongs to another record."
+        )
+    if volunteer is None:
+        connection.execute(
+            "INSERT INTO volunteers (name, email) VALUES (?, ?)",
+            (name, email),
+        )
+        volunteer = connection.execute(
+            """
+            SELECT id, name, email, skills, interests, location, availability
+            FROM volunteers
+            WHERE email = ?
+            """,
+            (email,),
+        ).fetchone()
     if volunteer is None:
         raise RuntimeError("The sample volunteer record could not be created.")
     return volunteer
@@ -427,29 +498,63 @@ def seed_sample_applications() -> list[Application]:
     applications: list[Application] = []
     try:
         with connection:
-            connection.execute(
-                """
-                INSERT OR IGNORE INTO ngos (name, email, cause, mission_description)
-                VALUES (?, ?, ?, ?)
-                """,
-                (
-                    "Volentra Sample NGO",
-                    "volentra-sample@example.org",
-                    "Community support",
-                    "Sample organization for application workflow examples.",
-                ),
-            )
             ngo = connection.execute(
-                "SELECT id FROM ngos WHERE email = ?",
+                """
+                SELECT id, name, location, cause, mission_description
+                FROM ngos
+                WHERE email = ?
+                """,
                 ("volentra-sample@example.org",),
             ).fetchone()
+            if ngo is None:
+                connection.execute(
+                    """
+                    INSERT INTO ngos (name, email, cause, mission_description)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        "Volentra Sample NGO",
+                        "volentra-sample@example.org",
+                        "Community support",
+                        "Sample organization for application workflow examples.",
+                    ),
+                )
+                ngo = connection.execute(
+                    """
+                    SELECT id, name, location, cause, mission_description
+                    FROM ngos
+                    WHERE email = ?
+                    """,
+                    ("volentra-sample@example.org",),
+                ).fetchone()
+            elif (
+                ngo["name"] != "Volentra Sample NGO"
+                or ngo["location"] is not None
+                or ngo["cause"] != "Community support"
+                or ngo["mission_description"]
+                != "Sample organization for application workflow examples."
+            ):
+                raise RuntimeError(
+                    "The demo NGO email belongs to a non-demo organization."
+                )
             if ngo is None:
                 raise RuntimeError("The sample NGO record could not be created.")
 
             opportunity_ids: dict[str, int] = {}
             for title in {sample["opportunity_title"] for sample in samples}:
                 opportunity = connection.execute(
-                    "SELECT id FROM opportunities WHERE ngo_id = ? AND title = ?",
+                    """
+                    SELECT
+                        id,
+                        description,
+                        required_skills,
+                        location,
+                        availability,
+                        duration,
+                        volunteer_count
+                    FROM opportunities
+                    WHERE ngo_id = ? AND title = ?
+                    """,
                     (ngo["id"], title),
                 ).fetchone()
                 if opportunity is None:
@@ -462,6 +567,22 @@ def seed_sample_applications() -> list[Application]:
                     )
                     opportunity_id = int(cursor.lastrowid)
                 else:
+                    if opportunity["description"] != (
+                        "Sample opportunity for the dashboard."
+                    ) or any(
+                        opportunity[field] is not None
+                        for field in (
+                            "required_skills",
+                            "location",
+                            "availability",
+                            "duration",
+                            "volunteer_count",
+                        )
+                    ):
+                        raise RuntimeError(
+                            f"Demo opportunity {title!r} conflicts with an "
+                            "existing non-demo record."
+                        )
                     opportunity_id = int(opportunity["id"])
                 opportunity_ids[title] = opportunity_id
 
@@ -472,40 +593,43 @@ def seed_sample_applications() -> list[Application]:
                     sample["volunteer_email"],
                 )
                 opportunity_id = opportunity_ids[sample["opportunity_title"]]
-                cursor = connection.execute(
+                existing = connection.execute(
                     """
-                    INSERT OR IGNORE INTO applications
-                        (volunteer_id, opportunity_id, status)
-                    VALUES (?, ?, ?)
+                    SELECT id FROM applications
+                    WHERE volunteer_id = ? AND opportunity_id = ?
                     """,
-                    (
-                        volunteer["id"],
-                        opportunity_id,
-                        sample["status"].value,
-                    ),
-                )
-                if cursor.rowcount == 1:
+                    (volunteer["id"], opportunity_id),
+                ).fetchone()
+                if existing is None:
+                    cursor = connection.execute(
+                        """
+                        INSERT INTO applications
+                            (volunteer_id, opportunity_id, status)
+                        VALUES (?, ?, ?)
+                        """,
+                        (
+                            volunteer["id"],
+                            opportunity_id,
+                            sample["status"].value,
+                        ),
+                    )
                     application_id = int(cursor.lastrowid)
-                    _APPLICATION_METADATA[
-                        (Path(db.DB_PATH).resolve(), application_id)
-                    ] = (
-                        sample["created_at"],
-                        sample["updated_at"],
-                        sample["notes"],
+                    connection.execute(
+                        """
+                        INSERT INTO application_metadata
+                            (application_id, created_at, updated_at, notes)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (
+                            application_id,
+                            sample["created_at"].isoformat(),
+                            sample["updated_at"].isoformat(),
+                            sample["notes"],
+                        ),
                     )
                 else:
-                    existing = connection.execute(
-                        """
-                        SELECT id FROM applications
-                        WHERE volunteer_id = ? AND opportunity_id = ?
-                        """,
-                        (volunteer["id"], opportunity_id),
-                    ).fetchone()
-                    if existing is None:
-                        raise RuntimeError(
-                            "A seeded application could not be loaded."
-                        )
                     application_id = int(existing["id"])
+                    _ensure_application_metadata(connection, application_id)
 
                 row = _application_row(connection, application_id)
                 if row is None:
