@@ -1,6 +1,10 @@
+from datetime import datetime, timezone
 import re
+import sqlite3
 
 import streamlit as st
+
+from database.db import get_connection, init_db
 
 st.set_page_config(
     page_title="Volunteer Portal | Volentra",
@@ -38,14 +42,9 @@ CAUSE_OPTIONS = [
 
 
 def init_state():
-    if "volunteers" not in st.session_state:
-        st.session_state.volunteers = []
-    if "opportunities" not in st.session_state:
-        st.session_state.opportunities = []
-    if "applications" not in st.session_state:
-        st.session_state.applications = []
-    if "current_volunteer" not in st.session_state:
-        st.session_state.current_volunteer = None
+    init_db()
+    if "current_volunteer_id" not in st.session_state:
+        st.session_state.current_volunteer_id = None
 
 
 def parse_skills(selected_skills: list[str], custom_skills_raw: str) -> list[str]:
@@ -60,12 +59,208 @@ def parse_skills(selected_skills: list[str], custom_skills_raw: str) -> list[str
     return merged
 
 
-def compute_match_score(volunteer: dict, opportunity: dict) -> int:
-    req_skills = {s.casefold() for s in opportunity["required_skills"]}
-    vol_skills = {s.casefold() for s in volunteer["skills"]}
-    matched_skills = req_skills.intersection(vol_skills)
+def split_csv_field(raw_value: str | None) -> list[str]:
+    if not raw_value:
+        return []
+    return [item.strip() for item in raw_value.split(",") if item.strip()]
 
-    skill_score = (len(matched_skills) / len(req_skills)) * 50 if req_skills else 25
+
+def register_or_load_volunteer(
+    name: str,
+    email: str,
+    skills: list[str],
+    interests: list[str],
+    location: str,
+    availability: str,
+) -> tuple[int, bool]:
+    """Registers a new volunteer or loads an existing profile if email already exists."""
+    conn = get_connection()
+    try:
+        existing = conn.execute(
+            "SELECT id FROM volunteers WHERE lower(email) = lower(?)",
+            (email,),
+        ).fetchone()
+        if existing:
+            return int(existing["id"]), False
+
+        with conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO volunteers (name, email, skills, interests, location, availability)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    name,
+                    email,
+                    ", ".join(skills),
+                    ", ".join(interests),
+                    location,
+                    availability,
+                ),
+            )
+            return int(cursor.lastrowid), True
+    finally:
+        conn.close()
+
+
+def fetch_volunteer_by_id(volunteer_id: int) -> dict | None:
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT id, name, email, skills, interests, location, availability
+            FROM volunteers
+            WHERE id = ?
+            """,
+            (volunteer_id,),
+        ).fetchone()
+        if not row:
+            return None
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "email": row["email"],
+            "skills": split_csv_field(row["skills"]),
+            "interests": split_csv_field(row["interests"]),
+            "location": row["location"] or "",
+            "availability": row["availability"] or "Flexible",
+        }
+    finally:
+        conn.close()
+
+
+def fetch_opportunities() -> list[dict]:
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                o.id,
+                o.ngo_id,
+                o.title,
+                o.description,
+                o.required_skills,
+                o.location,
+                o.availability,
+                o.duration,
+                o.volunteer_count,
+                n.name AS ngo_name,
+                n.cause AS cause
+            FROM opportunities o
+            JOIN ngos n ON o.ngo_id = n.id
+            ORDER BY o.id DESC
+            """
+        ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "ngo_id": row["ngo_id"],
+                "ngo_name": row["ngo_name"],
+                "cause": row["cause"] or "",
+                "title": row["title"],
+                "description": row["description"] or "",
+                "required_skills": split_csv_field(row["required_skills"]),
+                "location": row["location"] or "",
+                "availability": row["availability"] or "Flexible",
+                "duration": row["duration"] or "",
+                "volunteer_count": row["volunteer_count"] or 0,
+            }
+            for row in rows
+        ]
+    finally:
+        conn.close()
+
+
+def fetch_volunteer_applications(volunteer_id: int) -> list[dict]:
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                a.id,
+                a.volunteer_id,
+                a.opportunity_id,
+                a.status,
+                o.title AS opportunity_title,
+                o.description,
+                o.required_skills,
+                o.location,
+                o.availability,
+                n.name AS ngo_name,
+                n.cause AS cause
+            FROM applications a
+            JOIN opportunities o ON a.opportunity_id = o.id
+            JOIN ngos n ON o.ngo_id = n.id
+            WHERE a.volunteer_id = ?
+            ORDER BY a.id DESC
+            """,
+            (volunteer_id,),
+        ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "volunteer_id": row["volunteer_id"],
+                "opportunity_id": row["opportunity_id"],
+                "opportunity_title": row["opportunity_title"],
+                "ngo_name": row["ngo_name"],
+                "status": row["status"],
+                "opportunity": {
+                    "required_skills": split_csv_field(row["required_skills"]),
+                    "location": row["location"] or "",
+                    "availability": row["availability"] or "Flexible",
+                    "cause": row["cause"] or "",
+                },
+            }
+            for row in rows
+        ]
+    finally:
+        conn.close()
+
+
+def submit_application(volunteer_id: int, opportunity_id: int) -> bool:
+    """Inserts a Pending application and its metadata in the same transaction."""
+    conn = get_connection()
+    try:
+        with conn:
+            existing = conn.execute(
+                """
+                SELECT id FROM applications
+                WHERE volunteer_id = ? AND opportunity_id = ?
+                """,
+                (volunteer_id, opportunity_id),
+            ).fetchone()
+            if existing:
+                return False
+
+            cursor = conn.execute(
+                """
+                INSERT INTO applications (volunteer_id, opportunity_id, status)
+                VALUES (?, ?, 'Pending')
+                """,
+                (volunteer_id, opportunity_id),
+            )
+            application_id = int(cursor.lastrowid)
+            now = datetime.now(timezone.utc).isoformat()
+            conn.execute(
+                """
+                INSERT INTO application_metadata
+                    (application_id, created_at, updated_at, notes)
+                VALUES (?, ?, ?, NULL)
+                """,
+                (application_id, now, now),
+            )
+        return True
+    except sqlite3.IntegrityError:
+        return False
+    finally:
+        conn.close()
+
+
+def compute_match_score(volunteer: dict, opportunity: dict) -> int:
+    """Calculates a 0-100 match percentage using skills, cause, location, and availability."""
+    vol_skills = {s.casefold() for s in volunteer["skills"]}
+    req_skills = {s.casefold() for s in opportunity["required_skills"]}
+    skill_score = (len(vol_skills & req_skills) / len(req_skills)) * 50 if req_skills else 25
     interest_score = 20 if opportunity.get("cause") in volunteer["interests"] else 0
     location_score = 15 if (
         opportunity["location"].casefold() == volunteer["location"].casefold()
@@ -75,7 +270,6 @@ def compute_match_score(volunteer: dict, opportunity: dict) -> int:
         opportunity["availability"] == volunteer["availability"]
         or opportunity["availability"] == "Flexible"
     ) else 0
-
     return min(100, round(skill_score + interest_score + location_score + avail_score))
 
 
@@ -84,9 +278,11 @@ init_state()
 st.title("Volunteer Portal")
 st.caption("Complete your volunteer profile to discover matched opportunities and apply.")
 
-current_vol = st.session_state.current_volunteer
-opportunities = st.session_state.opportunities
-applications = st.session_state.applications
+current_vol = None
+if st.session_state.current_volunteer_id is not None:
+    current_vol = fetch_volunteer_by_id(st.session_state.current_volunteer_id)
+    if current_vol is None:
+        st.session_state.current_volunteer_id = None
 
 if current_vol is None:
     st.subheader("Volunteer registration")
@@ -117,20 +313,22 @@ if current_vol is None:
             elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
                 st.error("Enter a valid email address.")
             else:
-                new_vol = {
-                    "id": f"V-{101 + len(st.session_state.volunteers)}",
-                    "name": name,
-                    "email": email,
-                    "location": location,
-                    "skills": all_skills,
-                    "interests": interests,
-                    "availability": availability,
-                }
-                st.session_state.volunteers.append(new_vol)
-                st.session_state.current_volunteer = new_vol
+                vol_id, _ = register_or_load_volunteer(
+                    name=name,
+                    email=email,
+                    skills=all_skills,
+                    interests=interests,
+                    location=location,
+                    availability=availability,
+                )
+                st.session_state.current_volunteer_id = vol_id
                 st.rerun()
 
 else:
+    opportunities = fetch_opportunities()
+    volunteer_applications = fetch_volunteer_applications(current_vol["id"])
+    applied_opp_ids = {a["opportunity_id"] for a in volunteer_applications}
+
     profile_col, action_col = st.columns([5, 1], vertical_alignment="center")
     with profile_col:
         st.subheader(current_vol["name"])
@@ -140,14 +338,9 @@ else:
         st.caption("Skills: " + ", ".join(current_vol["skills"]))
     with action_col:
         if st.button("Sign out"):
-            st.session_state.current_volunteer = None
+            st.session_state.current_volunteer_id = None
             st.rerun()
 
-    volunteer_applications = [
-        application
-        for application in applications
-        if application["volunteer_id"] == current_vol["id"]
-    ]
     discovery_tab, applications_tab = st.tabs(
         ["Discover opportunities", "My applications"]
     )
@@ -181,7 +374,7 @@ else:
                 st.caption("Remote opportunities are also included in location results.")
 
             filtered_opps = []
-            for idx, opp in enumerate(opportunities):
+            for opp in opportunities:
                 if (
                     chosen_loc != "All"
                     and opp["location"].casefold() != chosen_loc.casefold()
@@ -207,7 +400,7 @@ else:
                     ).casefold()
                     if keyword not in searchable_blob:
                         continue
-                filtered_opps.append((idx, compute_match_score(current_vol, opp), opp))
+                filtered_opps.append((opp["id"], compute_match_score(current_vol, opp), opp))
 
             if sort_by == "Highest match":
                 filtered_opps.sort(key=lambda x: x[1], reverse=True)
@@ -235,23 +428,12 @@ else:
                         st.write(opp["description"])
                         st.caption("Required skills: " + ", ".join(opp["required_skills"]))
 
-                        already_applied = any(
-                            a["opportunity_id"] == opp["id"] for a in volunteer_applications
-                        )
-                        if already_applied:
+                        if opp["id"] in applied_opp_ids:
                             st.button("Applied", key=f"applied_{opp['id']}", disabled=True)
                         elif st.button("Apply", key=f"apply_{opp['id']}", type="primary"):
-                            st.session_state.applications.append(
-                                {
-                                    "volunteer_id": current_vol["id"],
-                                    "volunteer_name": current_vol["name"],
-                                    "opportunity_id": opp["id"],
-                                    "opportunity_title": opp["title"],
-                                    "ngo_name": opp["ngo_name"],
-                                    "match_score": score,
-                                    "status": "Pending",
-                                }
-                            )
+                            created = submit_application(current_vol["id"], opp["id"])
+                            if not created:
+                                st.warning("You have already applied for this opportunity.")
                             st.rerun()
 
     with applications_tab:
@@ -264,8 +446,8 @@ else:
                 {
                     "Opportunity": application["opportunity_title"],
                     "Organization": application["ngo_name"],
-                    "Match score": f"{application['match_score']}%",
-                    "Status": application.get("status", "Pending"),
+                    "Match score": f"{compute_match_score(current_vol, application['opportunity'])}%",
+                    "Status": application["status"],
                 }
                 for application in volunteer_applications
             ]
