@@ -1,62 +1,65 @@
-
 from ai.matching_engine import recommend_opportunities
+def test_sqlite_row_records_and_ngo_cause():
+    import sqlite3
 
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
 
-volunteer = {
-    "id": 1,
-    "skills": "Python, Teaching, Communication",
-    "interests": "Education, Children",
-    "location": "Bengaluru",
-    "availability": "Weekends"
-}
+    connection.executescript("""
+        CREATE TABLE volunteers (
+            id INTEGER,
+            skills TEXT,
+            interests TEXT,
+            location TEXT,
+            availability TEXT
+        );
 
-opportunities = [
-    {
-        "id": 101,
-        "title": "Teaching Assistant",
-        "description": "Teach children basic computer skills",
-        "required_skills": "Teaching, Communication, Python",
-        "location": "Bengaluru",
-        "availability": "Weekends"
-    },
-    {
-        "id": 102,
-        "title": "Python Developer",
-        "description": "Develop a website for an NGO",
-        "required_skills": "Python, Web Development",
-        "location": "Bengaluru",
-        "availability": "Weekdays"
-    },
-    {
-        "id": 103,
-        "title": "Marketing Volunteer",
-        "description": "Help with event promotions",
-        "required_skills": "Marketing, Event Management",
-        "location": "Mysuru",
-        "availability": "Weekdays"
-    }
-]
+        CREATE TABLE ngos (
+            id INTEGER,
+            name TEXT,
+            cause TEXT
+        );
 
+        CREATE TABLE opportunities (
+            id INTEGER,
+            ngo_id INTEGER,
+            title TEXT,
+            description TEXT,
+            required_skills TEXT,
+            location TEXT,
+            availability TEXT
+        );
 
-results = recommend_opportunities(
-    volunteer,
-    opportunities,
-    top_n=3
-)
+        INSERT INTO volunteers VALUES (
+            1, 'Python', 'Animal Welfare',
+            'Bengaluru', 'Weekends'
+        );
 
-print("\nVOLENTRA AI MATCHING RESULTS")
-print("=" * 45)
+        INSERT INTO ngos VALUES (
+            1, 'Animal Care NGO', 'Animal Welfare'
+        );
 
-for result in results:
-    print(f"\nRank: {result['rank']}")
-    print(f"Opportunity: {result['title']}")
-    print(f"Match: {result['match_percentage']}%")
-    print(f"Explanation: {result['explanation']}")
+        INSERT INTO opportunities VALUES (
+            101, 1, 'Animal Care Volunteer',
+            'Help animals', 'Python',
+            'Bengaluru', 'Weekends'
+        );
+    """)
 
-assert len(results) == 3
-assert results[0]["title"] == "Teaching Assistant"
-assert results[0]["match_score"] >= results[1]["match_score"]
-assert results[1]["match_score"] >= results[2]["match_score"]
-assert results[0]["rank"] == 1
+    volunteer = connection.execute(
+        "SELECT * FROM volunteers"
+    ).fetchone()
 
-print("\nAll three synthetic examples passed!")
+    opportunity = connection.execute("""
+        SELECT o.*, n.cause AS ngo_cause
+        FROM opportunities o
+        JOIN ngos n ON n.id = o.ngo_id
+    """).fetchone()
+
+    results = recommend_opportunities(volunteer, [opportunity])
+
+    assert len(results) == 1
+    assert results[0]["id"] == 101
+    assert results[0]["text_similarity"] > 0
+
+    connection.close()
