@@ -3,6 +3,13 @@ import re
 import pandas as pd
 import streamlit as st
 
+from backend.application_service import (
+    ALLOWED_STATUS_TRANSITIONS,
+    APPLICATION_STATUSES,
+    ApplicationNotFoundError,
+    ApplicationStatus,
+    update_application_status as service_update_application_status,
+)
 from database.db import get_connection, init_db
 
 st.set_page_config(
@@ -39,8 +46,6 @@ CAUSE_OPTIONS = [
     "Technology",
 ]
 
-APPLICATION_STATUSES = ["Pending", "Accepted", "Rejected"]
-
 
 def init_state():
     init_db()
@@ -67,11 +72,10 @@ def split_csv_field(raw_value: str | None) -> list[str]:
 
 
 def compute_match_score(volunteer: dict, opportunity: dict) -> int:
-    req_skills = {s.casefold() for s in opportunity["required_skills"]}
+    """Calculates a 0-100 match percentage using skills, cause, location, and availability."""
     vol_skills = {s.casefold() for s in volunteer["skills"]}
-    matched_skills = req_skills.intersection(vol_skills)
-
-    skill_score = (len(matched_skills) / len(req_skills)) * 50 if req_skills else 25
+    req_skills = {s.casefold() for s in opportunity["required_skills"]}
+    skill_score = (len(vol_skills & req_skills) / len(req_skills)) * 50 if req_skills else 25
     interest_score = 20 if opportunity.get("cause") in volunteer["interests"] else 0
     location_score = 15 if (
         opportunity["location"].casefold() == volunteer["location"].casefold()
@@ -81,7 +85,6 @@ def compute_match_score(volunteer: dict, opportunity: dict) -> int:
         opportunity["availability"] == volunteer["availability"]
         or opportunity["availability"] == "Flexible"
     ) else 0
-
     return min(100, round(skill_score + interest_score + location_score + avail_score))
 
 
@@ -234,7 +237,6 @@ def fetch_ngo_applications(ngo_id: int, ngo_cause: str) -> list[dict]:
                 a.opportunity_id,
                 a.status,
                 v.name AS volunteer_name,
-                v.email AS volunteer_email,
                 v.skills AS volunteer_skills,
                 v.interests AS volunteer_interests,
                 v.location AS volunteer_location,
@@ -271,7 +273,6 @@ def fetch_ngo_applications(ngo_id: int, ngo_cause: str) -> list[dict]:
                     "volunteer_id": row["volunteer_id"],
                     "opportunity_id": row["opportunity_id"],
                     "volunteer_name": row["volunteer_name"],
-                    "volunteer_email": row["volunteer_email"],
                     "status": row["status"],
                     "match_score": compute_match_score(vol_profile, opp_profile),
                 }
@@ -281,22 +282,14 @@ def fetch_ngo_applications(ngo_id: int, ngo_cause: str) -> list[dict]:
         conn.close()
 
 
-def update_application_status(application_id: int, new_status: str) -> None:
-    if new_status not in APPLICATION_STATUSES:
-        raise ValueError(f"Invalid application status: {new_status}")
-    conn = get_connection()
+def get_allowed_status_choices(current_status: str) -> list[str]:
+    """Returns allowed target statuses in canonical display order."""
     try:
-        with conn:
-            conn.execute(
-                """
-                UPDATE applications
-                SET status = ?
-                WHERE id = ?
-                """,
-                (new_status, application_id),
-            )
-    finally:
-        conn.close()
+        status_enum = ApplicationStatus(current_status)
+        allowed_set = {s.value for s in ALLOWED_STATUS_TRANSITIONS[status_enum]}
+        return [s for s in APPLICATION_STATUSES if s in allowed_set]
+    except ValueError:
+        return list(APPLICATION_STATUSES)
 
 
 init_state()
@@ -349,7 +342,7 @@ else:
             f"{current_ngo['cause']} · {current_ngo['location']} · {current_ngo['contact_email']}"
         )
     with action_col:
-        if st.button("Sign out"):
+        if st.button("Reset profile"):
             st.session_state.current_ngo_id = None
             st.rerun()
 
@@ -438,7 +431,7 @@ else:
                         "Location": o["location"],
                         "Availability": o["availability"],
                         "Duration": o["duration"],
-                        "Volunteer Count": o["volunteer_count"],
+                        "Volunteers Needed": o["volunteer_count"],
                         "Applications": sum(
                             a["opportunity_id"] == o["id"] for a in ngo_applications
                         ),
@@ -478,22 +471,32 @@ else:
                                     )
                                     current_status = application["status"]
                                     if current_status not in APPLICATION_STATUSES:
-                                        current_status = "Pending"
+                                        current_status = ApplicationStatus.PENDING.value
+                                    allowed_choices = get_allowed_status_choices(
+                                        current_status
+                                    )
                                     applicant_col.caption(
-                                        f"Current status: {current_status}"
+                                        f"Status: {current_status}"
                                     )
                                     with status_col.form(
                                         f"review_{opportunity['id']}_{application['id']}"
                                     ):
                                         updated_status = st.selectbox(
                                             "Application status",
-                                            APPLICATION_STATUSES,
-                                            index=APPLICATION_STATUSES.index(current_status),
+                                            allowed_choices,
+                                            index=allowed_choices.index(current_status),
                                             key=f"status_{opportunity['id']}_{application['id']}",
                                         )
                                         if st.form_submit_button("Save status"):
-                                            update_application_status(
-                                                application["id"],
-                                                updated_status,
-                                            )
-                                            st.rerun()
+                                            try:
+                                                service_update_application_status(
+                                                    str(application["id"]),
+                                                    updated_status,
+                                                )
+                                            except (
+                                                ApplicationNotFoundError,
+                                                ValueError,
+                                            ) as exc:
+                                                st.error(str(exc))
+                                            else:
+                                                st.rerun()

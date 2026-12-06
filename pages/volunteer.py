@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import re
 import sqlite3
 
@@ -217,26 +218,36 @@ def fetch_volunteer_applications(volunteer_id: int) -> list[dict]:
 
 
 def submit_application(volunteer_id: int, opportunity_id: int) -> bool:
-    """Inserts a Pending application; returns False if a duplicate already exists."""
+    """Inserts a Pending application and its metadata in the same transaction."""
     conn = get_connection()
     try:
-        existing = conn.execute(
-            """
-            SELECT id FROM applications
-            WHERE volunteer_id = ? AND opportunity_id = ?
-            """,
-            (volunteer_id, opportunity_id),
-        ).fetchone()
-        if existing:
-            return False
-
         with conn:
-            conn.execute(
+            existing = conn.execute(
+                """
+                SELECT id FROM applications
+                WHERE volunteer_id = ? AND opportunity_id = ?
+                """,
+                (volunteer_id, opportunity_id),
+            ).fetchone()
+            if existing:
+                return False
+
+            cursor = conn.execute(
                 """
                 INSERT INTO applications (volunteer_id, opportunity_id, status)
                 VALUES (?, ?, 'Pending')
                 """,
                 (volunteer_id, opportunity_id),
+            )
+            application_id = int(cursor.lastrowid)
+            now = datetime.now(timezone.utc).isoformat()
+            conn.execute(
+                """
+                INSERT INTO application_metadata
+                    (application_id, created_at, updated_at, notes)
+                VALUES (?, ?, ?, NULL)
+                """,
+                (application_id, now, now),
             )
         return True
     except sqlite3.IntegrityError:
@@ -246,11 +257,10 @@ def submit_application(volunteer_id: int, opportunity_id: int) -> bool:
 
 
 def compute_match_score(volunteer: dict, opportunity: dict) -> int:
-    req_skills = {s.casefold() for s in opportunity["required_skills"]}
+    """Calculates a 0-100 match percentage using skills, cause, location, and availability."""
     vol_skills = {s.casefold() for s in volunteer["skills"]}
-    matched_skills = req_skills.intersection(vol_skills)
-
-    skill_score = (len(matched_skills) / len(req_skills)) * 50 if req_skills else 25
+    req_skills = {s.casefold() for s in opportunity["required_skills"]}
+    skill_score = (len(vol_skills & req_skills) / len(req_skills)) * 50 if req_skills else 25
     interest_score = 20 if opportunity.get("cause") in volunteer["interests"] else 0
     location_score = 15 if (
         opportunity["location"].casefold() == volunteer["location"].casefold()
@@ -260,7 +270,6 @@ def compute_match_score(volunteer: dict, opportunity: dict) -> int:
         opportunity["availability"] == volunteer["availability"]
         or opportunity["availability"] == "Flexible"
     ) else 0
-
     return min(100, round(skill_score + interest_score + location_score + avail_score))
 
 
@@ -328,7 +337,7 @@ else:
         )
         st.caption("Skills: " + ", ".join(current_vol["skills"]))
     with action_col:
-        if st.button("Sign out"):
+        if st.button("Reset profile"):
             st.session_state.current_volunteer_id = None
             st.rerun()
 
