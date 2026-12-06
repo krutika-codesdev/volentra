@@ -13,9 +13,7 @@ from backend.application_service import (
 from database import db
 
 
-if not st.session_state.get("dashboard_database_initialized", False):
-    db.init_db()
-    st.session_state["dashboard_database_initialized"] = True
+applications = list_applications()
 
 connection = db.get_connection()
 try:
@@ -89,7 +87,6 @@ try:
 finally:
     connection.close()
 
-applications = list_applications()
 database_is_empty = (
     dashboard_counts["total_opportunities"] == 0
     and dashboard_counts["total_volunteers"] == 0

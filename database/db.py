@@ -5,6 +5,8 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "app.db"
 SCHEMA_PATH = BASE_DIR / "schema.sql"
+_DB_INITIALIZED = False
+_DB_INITIALIZED_PATHS: set[Path] = set()
 
 
 def get_connection():
@@ -14,6 +16,16 @@ def get_connection():
     return conn
 
 def init_db():
+    global _DB_INITIALIZED
+
+    database_path = Path(DB_PATH).resolve()
+    if (
+        _DB_INITIALIZED
+        and database_path in _DB_INITIALIZED_PATHS
+        and database_path.exists()
+    ):
+        return
+
     conn = get_connection()
 
     try:
@@ -66,6 +78,8 @@ def init_db():
     finally:
         conn.close()
 
+    _DB_INITIALIZED = True
+    _DB_INITIALIZED_PATHS.add(database_path)
     print("Database initialized successfully.")
 
 
