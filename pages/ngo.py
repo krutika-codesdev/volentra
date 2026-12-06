@@ -283,13 +283,16 @@ def fetch_ngo_applications(ngo_id: int, ngo_cause: str) -> list[dict]:
 
 
 def get_allowed_status_choices(current_status: str) -> list[str]:
-    """Returns allowed target statuses in canonical display order."""
+    """Returns allowed target statuses in canonical order, always including current_status."""
     try:
         status_enum = ApplicationStatus(current_status)
-        allowed_set = {s.value for s in ALLOWED_STATUS_TRANSITIONS[status_enum]}
-        return [s for s in APPLICATION_STATUSES if s in allowed_set]
+        allowed_set = {s.value for s in ALLOWED_STATUS_TRANSITIONS.get(status_enum, set())}
+        allowed_set.add(current_status)
+        ordered = [s for s in APPLICATION_STATUSES if s in allowed_set]
+        return ordered if current_status in ordered else [current_status, *ordered]
     except ValueError:
-        return list(APPLICATION_STATUSES)
+        choices = list(APPLICATION_STATUSES)
+        return choices if current_status in choices else [current_status, *choices]
 
 
 init_state()
@@ -342,7 +345,7 @@ else:
             f"{current_ngo['cause']} · {current_ngo['location']} · {current_ngo['contact_email']}"
         )
     with action_col:
-        if st.button("Reset profile"):
+        if st.button("Sign out"):
             st.session_state.current_ngo_id = None
             st.rerun()
 
@@ -475,8 +478,10 @@ else:
                                     allowed_choices = get_allowed_status_choices(
                                         current_status
                                     )
+                                    has_transitions = len(allowed_choices) > 1
                                     applicant_col.caption(
                                         f"Status: {current_status}"
+                                        + ("" if has_transitions else " (final)")
                                     )
                                     with status_col.form(
                                         f"review_{opportunity['id']}_{application['id']}"
@@ -485,9 +490,13 @@ else:
                                             "Application status",
                                             allowed_choices,
                                             index=allowed_choices.index(current_status),
+                                            disabled=not has_transitions,
                                             key=f"status_{opportunity['id']}_{application['id']}",
                                         )
-                                        if st.form_submit_button("Save status"):
+                                        if st.form_submit_button(
+                                            "Save status",
+                                            disabled=not has_transitions,
+                                        ):
                                             try:
                                                 service_update_application_status(
                                                     str(application["id"]),

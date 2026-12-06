@@ -337,7 +337,7 @@ else:
         )
         st.caption("Skills: " + ", ".join(current_vol["skills"]))
     with action_col:
-        if st.button("Reset profile"):
+        if st.button("Sign out"):
             st.session_state.current_volunteer_id = None
             st.rerun()
 
