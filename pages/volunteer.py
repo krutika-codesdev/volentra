@@ -5,6 +5,7 @@ import sqlite3
 import streamlit as st
 
 from database.db import get_connection, init_db
+from ai.matching_engine import recommend_opportunities
 
 st.set_page_config(
     page_title="Volunteer Portal | Volentra",
@@ -129,6 +130,59 @@ def fetch_volunteer_by_id(volunteer_id: int) -> dict | None:
         conn.close()
 
 
+def fetch_volunteer_by_email(email: str) -> dict | None:
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT id
+            FROM volunteers
+            WHERE lower(email) = lower(?)
+            """,
+            (email.strip(),),
+        ).fetchone()
+
+        if not row:
+            return None
+
+        return fetch_volunteer_by_id(int(row["id"]))
+    finally:
+        conn.close()
+
+
+def update_volunteer_profile(
+    volunteer_id: int,
+    name: str,
+    skills: list[str],
+    interests: list[str],
+    location: str,
+    availability: str,
+) -> None:
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute(
+                """
+                UPDATE volunteers
+                SET name = ?,
+                    skills = ?,
+                    interests = ?,
+                    location = ?,
+                    availability = ?
+                WHERE id = ?
+                """,
+                (
+                    name.strip(),
+                    ", ".join(skills),
+                    ", ".join(interests),
+                    location.strip(),
+                    availability,
+                    volunteer_id,
+                ),
+            )
+    finally:
+        conn.close()
+
 def fetch_opportunities() -> list[dict]:
     conn = get_connection()
     try:
@@ -187,6 +241,8 @@ def fetch_volunteer_applications(volunteer_id: int) -> list[dict]:
                 o.location,
                 o.availability,
                 n.name AS ngo_name,
+                n.email AS ngo_email,
+                n.location AS ngo_location,
                 n.cause AS cause
             FROM applications a
             JOIN opportunities o ON a.opportunity_id = o.id
@@ -203,6 +259,8 @@ def fetch_volunteer_applications(volunteer_id: int) -> list[dict]:
                 "opportunity_id": row["opportunity_id"],
                 "opportunity_title": row["opportunity_title"],
                 "ngo_name": row["ngo_name"],
+                "ngo_email": row["ngo_email"],
+                "ngo_location": row["ngo_location"] or "",
                 "status": row["status"],
                 "opportunity": {
                     "required_skills": split_csv_field(row["required_skills"]),
@@ -256,23 +314,6 @@ def submit_application(volunteer_id: int, opportunity_id: int) -> bool:
         conn.close()
 
 
-def compute_match_score(volunteer: dict, opportunity: dict) -> int:
-    """Calculates a 0-100 match percentage using skills, cause, location, and availability."""
-    vol_skills = {s.casefold() for s in volunteer["skills"]}
-    req_skills = {s.casefold() for s in opportunity["required_skills"]}
-    skill_score = (len(vol_skills & req_skills) / len(req_skills)) * 50 if req_skills else 25
-    interest_score = 20 if opportunity.get("cause") in volunteer["interests"] else 0
-    location_score = 15 if (
-        opportunity["location"].casefold() == volunteer["location"].casefold()
-        or opportunity["location"].casefold() == "remote"
-    ) else 0
-    avail_score = 15 if (
-        opportunity["availability"] == volunteer["availability"]
-        or opportunity["availability"] == "Flexible"
-    ) else 0
-    return min(100, round(skill_score + interest_score + location_score + avail_score))
-
-
 init_state()
 
 st.title("Volunteer Portal")
@@ -285,61 +326,225 @@ if st.session_state.current_volunteer_id is not None:
         st.session_state.current_volunteer_id = None
 
 if current_vol is None:
-    st.subheader("Volunteer registration")
-    with st.form("volunteer_registration_form"):
-        c1, c2 = st.columns(2)
-        name = c1.text_input("Full Name *")
-        email = c2.text_input("Email address *", placeholder="you@example.com")
-        location = c1.text_input("City / Location *", placeholder="e.g., Bengaluru")
-        availability = c2.selectbox("Availability *", ["Weekends", "Weekdays", "Flexible"])
+    access_mode = st.radio(
+        "Choose an option",
+        ["Register as a new volunteer", "Access existing profile"],
+        horizontal=True,
+    )
 
-        s_col1, s_col2 = st.columns([3, 2])
-        selected_skills = s_col1.multiselect("Select Skills *", SKILL_OPTIONS)
-        custom_skills = s_col2.text_input(
-            "Other Skills (comma-separated)",
-            placeholder="e.g., Sign Language, Legal Aid, Photography",
-        )
+    if access_mode == "Access existing profile":
+        st.subheader("Access your volunteer profile")
 
-        interests = st.multiselect("Interests *", CAUSE_OPTIONS)
+        with st.form("volunteer_access_form"):
+            email = st.text_input(
+                "Registered email address",
+                placeholder="you@example.com",
+            )
+            submitted = st.form_submit_button(
+                "Access Profile",
+                type="primary",
+            )
 
-        submitted = st.form_submit_button("Complete Registration", type="primary")
-        if submitted:
-            all_skills = parse_skills(selected_skills, custom_skills)
-            name = name.strip()
-            email = email.strip()
-            location = location.strip()
-            if not name or not email or not location or not all_skills or not interests:
-                st.error("Please complete all required fields.")
-            elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-                st.error("Enter a valid email address.")
-            else:
-                vol_id, _ = register_or_load_volunteer(
-                    name=name,
-                    email=email,
-                    skills=all_skills,
-                    interests=interests,
-                    location=location,
-                    availability=availability,
-                )
-                st.session_state.current_volunteer_id = vol_id
-                st.rerun()
+            if submitted:
+                email = email.strip()
+
+                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                    st.error("Enter a valid email address.")
+                else:
+                    volunteer = fetch_volunteer_by_email(email)
+
+                    if volunteer is None:
+                        st.error(
+                            "No volunteer profile found with this email. "
+                            "Please register first."
+                        )
+                    else:
+                        st.session_state.current_volunteer_id = volunteer["id"]
+                        st.rerun()
+
+    else:
+        st.subheader("Volunteer registration")
+
+        with st.form("volunteer_registration_form"):
+            c1, c2 = st.columns(2)
+            name = c1.text_input("Full Name *")
+            email = c2.text_input(
+                "Email address *",
+                placeholder="you@example.com",
+            )
+            location = c1.text_input(
+                "City / Location *",
+                placeholder="e.g., Bengaluru",
+            )
+            availability = c2.selectbox(
+                "Availability *",
+                ["Weekends", "Weekdays", "Flexible"],
+            )
+
+            s_col1, s_col2 = st.columns([3, 2])
+            selected_skills = s_col1.multiselect(
+                "Select Skills *",
+                SKILL_OPTIONS,
+            )
+            custom_skills = s_col2.text_input(
+                "Other Skills (comma-separated)",
+                placeholder="e.g., Sign Language, Legal Aid, Photography",
+            )
+
+            interests = st.multiselect("Interests *", CAUSE_OPTIONS)
+
+            submitted = st.form_submit_button(
+                "Complete Registration",
+                type="primary",
+            )
+
+            if submitted:
+                all_skills = parse_skills(selected_skills, custom_skills)
+                name = name.strip()
+                email = email.strip()
+                location = location.strip()
+
+                if not name or not email or not location or not all_skills or not interests:
+                    st.error("Please complete all required fields.")
+
+                elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                    st.error("Enter a valid email address.")
+
+                elif fetch_volunteer_by_email(email) is not None:
+                    st.error(
+                        "A profile with this email already exists. "
+                        "Choose 'Access existing profile' instead."
+                    )
+
+                else:
+                    vol_id, _ = register_or_load_volunteer(
+                        name=name,
+                        email=email,
+                        skills=all_skills,
+                        interests=interests,
+                        location=location,
+                        availability=availability,
+                    )
+
+                    st.session_state.current_volunteer_id = vol_id
+                    st.rerun()
 
 else:
     opportunities = fetch_opportunities()
     volunteer_applications = fetch_volunteer_applications(current_vol["id"])
     applied_opp_ids = {a["opportunity_id"] for a in volunteer_applications}
 
-    profile_col, action_col = st.columns([5, 1], vertical_alignment="center")
+    recommendations = recommend_opportunities(
+        current_vol,
+        opportunities,
+        top_n=len(opportunities),
+    )
+
+    recommendations_by_id = {
+        item["opportunity_id"]: item
+        for item in recommendations
+    }
+
+    profile_col, edit_col, action_col = st.columns(
+        [4, 1, 1],
+        vertical_alignment="center",
+    )
+
     with profile_col:
         st.subheader(current_vol["name"])
         st.caption(
-            f"{current_vol['email']} · {current_vol['location']} · {current_vol['availability']}"
+            f"{current_vol['email']} · "
+            f"{current_vol['location']} · "
+            f"{current_vol['availability']}"
         )
         st.caption("Skills: " + ", ".join(current_vol["skills"]))
+
+    with edit_col:
+        if st.button("Edit Profile"):
+            st.session_state.edit_volunteer_profile = (
+                not st.session_state.get("edit_volunteer_profile", False)
+            )
+            st.rerun()
+
     with action_col:
         if st.button("Sign out"):
             st.session_state.current_volunteer_id = None
+            st.session_state.edit_volunteer_profile = False
             st.rerun()
+
+    if st.session_state.get("edit_volunteer_profile", False):
+        with st.expander("Edit your volunteer profile", expanded=True):
+            with st.form("edit_volunteer_profile_form"):
+                name = st.text_input(
+                    "Full Name *",
+                    value=current_vol["name"],
+                )
+
+                location = st.text_input(
+                   "City / Location *",
+                    value=current_vol["location"],
+                )
+
+                availability = st.selectbox(
+                    "Availability *",
+                    ["Weekends", "Weekdays", "Flexible"],
+                    index=["Weekends", "Weekdays", "Flexible"].index(
+                        current_vol["availability"]
+                    ),
+                )
+
+                selected_skills = st.multiselect(
+                    "Skills *",
+                    SKILL_OPTIONS,
+                    default=[
+                        skill for skill in current_vol["skills"]
+                        if skill in SKILL_OPTIONS
+                    ],
+                )
+
+                custom_skills = st.text_input(
+                    "Other Skills (comma-separated)",
+                    value=", ".join(
+                        skill for skill in current_vol["skills"]
+                        if skill not in SKILL_OPTIONS
+                    ),
+                )
+
+                interests = st.multiselect(
+                    "Interests *",
+                    CAUSE_OPTIONS,
+                    default=current_vol["interests"],
+                )
+
+                submitted = st.form_submit_button(
+                    "Save Changes",
+                    type="primary",
+                )
+
+                if submitted:
+                    all_skills = parse_skills(
+                        selected_skills,
+                        custom_skills,
+                    )
+
+                    name = name.strip()
+                    location = location.strip()
+
+                    if not name or not location or not all_skills or not interests:
+                        st.error("Please complete all required fields.")
+                    else:
+                        update_volunteer_profile(
+                            volunteer_id=current_vol["id"],
+                            name=name,
+                            skills=all_skills,
+                            interests=interests,
+                            location=location,
+                            availability=availability,
+                        )
+
+                        st.session_state.edit_volunteer_profile = False
+                        st.success("Profile updated successfully.")
+                        st.rerun()
 
     discovery_tab, applications_tab = st.tabs(
         ["Discover opportunities", "My applications"]
@@ -373,34 +578,53 @@ else:
             if chosen_loc != "All" and chosen_loc.casefold() != "remote":
                 st.caption("Remote opportunities are also included in location results.")
 
+            
             filtered_opps = []
+
             for opp in opportunities:
+                # Location filter
                 if (
                     chosen_loc != "All"
                     and opp["location"].casefold() != chosen_loc.casefold()
                     and opp["location"].casefold() != "remote"
                 ):
                     continue
+
+                # Availability filter
                 if (
                     chosen_avail != "All"
                     and opp["availability"] != chosen_avail
                     and opp["availability"] != "Flexible"
                 ):
                     continue
+
+                # Keyword search
                 if keyword:
-                    searchable_blob = " ".join(
-                        [
-                            opp["title"],
-                            opp["ngo_name"],
-                            opp["description"],
-                            opp["location"],
-                            opp["cause"],
-                            " ".join(opp["required_skills"]),
-                        ]
-                    ).casefold()
+                    searchable_blob = " ".join([
+                        opp["title"],
+                        opp["ngo_name"],
+                        opp["description"],
+                        opp["location"],
+                        opp["cause"],
+                        " ".join(opp["required_skills"]),
+                    ]).casefold()
+
                     if keyword not in searchable_blob:
                         continue
-                filtered_opps.append((opp["id"], compute_match_score(current_vol, opp), opp))
+
+                # AI recommendation - outside the keyword condition
+                recommendation = recommendations_by_id.get(opp["id"])
+
+                if recommendation:
+                    filtered_opps.append(
+                        (
+                            opp["id"],
+                            recommendation["match_percentage"],
+                            opp,
+                            recommendation,
+                        )
+                )
+
 
             if sort_by == "Highest match":
                 filtered_opps.sort(key=lambda x: x[1], reverse=True)
@@ -413,7 +637,7 @@ else:
             if not filtered_opps:
                 st.caption("Try changing your search or filters to see more opportunities.")
             else:
-                for _, score, opp in filtered_opps:
+                for _, score, opp, recommendation in filtered_opps:
                     with st.container(border=True):
                         top_left, top_right = st.columns([4, 1])
                         with top_left:
@@ -426,6 +650,7 @@ else:
                             st.metric("Match score", f"{score}%")
 
                         st.write(opp["description"])
+                        st.caption(f"Why this matches: {recommendation['explanation']}")
                         st.caption("Required skills: " + ", ".join(opp["required_skills"]))
 
                         if opp["id"] in applied_opp_ids:
@@ -446,7 +671,13 @@ else:
                 {
                     "Opportunity": application["opportunity_title"],
                     "Organization": application["ngo_name"],
-                    "Match score": f"{compute_match_score(current_vol, application['opportunity'])}%",
+                    "NGO Email": application["ngo_email"],
+                    "NGO Location": application["ngo_location"],
+                    "Match score": (
+                        f"{recommendations_by_id[application['opportunity_id']]['match_percentage']}%"
+                        if application["opportunity_id"] in recommendations_by_id
+                         else "N/A"
+                    ),
                     "Status": application["status"],
                 }
                 for application in volunteer_applications
