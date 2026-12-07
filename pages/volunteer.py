@@ -1,3 +1,9 @@
+from backend.contribution_service import (
+    submit_contribution,
+    list_volunteer_contributions,
+    ContributionAlreadyExistsError,
+)
+
 from datetime import datetime, timezone
 import re
 import sqlite3
@@ -660,13 +666,16 @@ else:
                             if not created:
                                 st.warning("You have already applied for this opportunity.")
                             st.rerun()
-
     with applications_tab:
         st.subheader("My applications")
+
         if not volunteer_applications:
             st.caption("You haven't applied to any opportunities yet.")
         else:
-            st.caption(f"You have submitted {len(volunteer_applications)} application(s).")
+            st.caption(
+                f"You have submitted {len(volunteer_applications)} application(s)."
+            )
+
             application_rows = [
                 {
                     "Opportunity": application["opportunity_title"],
@@ -676,14 +685,102 @@ else:
                     "Match score": (
                         f"{recommendations_by_id[application['opportunity_id']]['match_percentage']}%"
                         if application["opportunity_id"] in recommendations_by_id
-                         else "N/A"
+                        else "N/A"
                     ),
                     "Status": application["status"],
                 }
                 for application in volunteer_applications
             ]
+
             st.dataframe(
                 application_rows,
                 hide_index=True,
                 alt="Your volunteer applications and their current review status",
             )
+
+            st.divider()
+            st.subheader("Record your contribution")
+
+            contributions = list_volunteer_contributions(current_vol["id"])
+            contribution_by_application = {
+                item["application_id"]: item for item in contributions
+            }
+
+            accepted_applications = [
+                application
+                for application in volunteer_applications
+                if application["status"] == "Accepted"
+            ]
+
+            if not accepted_applications:
+                st.info(
+                    "You can record your contribution once an NGO accepts your application."
+                )
+            else:
+                for application in accepted_applications:
+                    application_id = application["id"]
+                    existing = contribution_by_application.get(application_id)
+
+                    with st.container(border=True):
+                        st.markdown(
+                            f"**{application['opportunity_title']}**"
+                        )
+                        st.caption(application["ngo_name"])
+
+                        if existing:
+                            st.write(
+                                f"Hours submitted: {existing['hours_contributed']}"
+                            )
+                            st.write(
+                                f"Activity: {existing['activity_description']}"
+                            )
+                            st.write(
+                                f"Verification status: **{existing['completion_status']}**"
+                            )
+
+                            if existing["completed_at"]:
+                                st.caption(
+                                    f"Verified at: {existing['completed_at']}"
+                                )
+                        else:
+                            with st.form(
+                                f"contribution_form_{application_id}"
+                            ):
+                                hours = st.number_input(
+                                    "Hours contributed",
+                                    min_value=0.5,
+                                    max_value=1000.0,
+                                    value=1.0,
+                                    step=0.5,
+                                    key=f"hours_{application_id}",
+                                )
+
+                                description = st.text_area(
+                                    "Describe your volunteer activity",
+                                    placeholder="Explain the work you completed...",
+                                    key=f"description_{application_id}",
+                                )
+
+                                submitted = st.form_submit_button(
+                                    "Submit Contribution",
+                                    type="primary",
+                                )
+
+                                if submitted:
+                                    try:
+                                        submit_contribution(
+                                            application_id=application_id,
+                                            volunteer_id=current_vol["id"],
+                                            hours_contributed=hours,
+                                            activity_description=description,
+                                        )
+                                        st.success(
+                                            "Contribution submitted for NGO verification."
+                                        )
+                                        st.rerun()
+
+                                    except ContributionAlreadyExistsError as error:
+                                        st.warning(str(error))
+
+                                    except ValueError as error:
+                                        st.error(str(error))

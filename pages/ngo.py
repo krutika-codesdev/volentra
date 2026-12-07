@@ -1,3 +1,9 @@
+from backend.contribution_service import (
+    list_ngo_contributions,
+    mark_contribution_completed,
+    ContributionNotFoundError,
+)
+
 import re
 
 import pandas as pd
@@ -710,3 +716,61 @@ else:
                                                 st.error(str(exc))
                                             else:
                                                 st.rerun()
+    st.divider()
+    st.subheader("Contribution Review")
+
+    ngo_contributions = list_ngo_contributions(current_ngo["id"])
+
+    if not ngo_contributions:
+        st.info("No volunteer contributions have been submitted yet.")
+    else:
+        pending_contributions = [
+            item for item in ngo_contributions
+            if item["completion_status"] == "Pending"
+        ]
+
+        completed_contributions = [
+            item for item in ngo_contributions
+            if item["completion_status"] == "Completed"
+        ]
+
+        metric1, metric2 = st.columns(2)
+        metric1.metric("Awaiting verification", len(pending_contributions))
+        metric2.metric("Verified contributions", len(completed_contributions))
+
+        for contribution in ngo_contributions:
+            with st.container(border=True):
+                st.markdown(f"**{contribution['opportunity_title']}**")
+                st.write(f"Volunteer: {contribution['volunteer_name']}")
+                st.caption(f"Email: {contribution['volunteer_email']}")
+                st.write(
+                    f"Hours contributed: {contribution['hours_contributed']}"
+                )
+                st.write(
+                    f"Activity: {contribution['activity_description']}"
+                )
+                st.write(
+                    f"Status: **{contribution['completion_status']}**"
+                )
+
+                if contribution["completion_status"] == "Pending":
+                    if st.button(
+                        "Verify and Mark Completed",
+                        key=f"verify_{contribution['contribution_id']}",
+                        type="primary",
+                    ):
+                        try:
+                            mark_contribution_completed(
+                                contribution["contribution_id"],
+                                current_ngo["id"],
+                            )
+                        except ContributionNotFoundError as error:
+                            st.error(str(error))
+                        else:
+                            st.success("Contribution verified successfully.")
+                            st.rerun()
+
+                elif contribution["completed_at"]:
+                    st.caption(
+                        f"Verified at: {contribution['completed_at']}"
+                    )
