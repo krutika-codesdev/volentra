@@ -9,6 +9,20 @@ import streamlit as st
 
 _THEME_CSS = Template("""
 <style>
+.main .block-container {
+    max-width: 1120px;
+}
+[data-testid="stVerticalBlockBorderWrapper"],
+[data-testid="stMetric"] {
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    transition: transform 180ms ease, box-shadow 180ms ease;
+}
+[data-testid="stVerticalBlockBorderWrapper"]:hover,
+[data-testid="stMetric"]:hover {
+    box-shadow: 0 5px 14px rgba(15, 23, 42, 0.08);
+    transform: translateY(-2px);
+}
 .volentra-hero,
 .volentra-brand,
 .volentra-match,
@@ -42,11 +56,14 @@ _THEME_CSS = Template("""
     --volentra-reason-text: $reason_text;
 }
 .volentra-hero {
-    background: linear-gradient(120deg, var(--volentra-hero-start) 0%, var(--volentra-hero-end) 100%);
-    border-radius: 1.25rem;
+    background:
+        radial-gradient(circle at 88% 8%, rgba(255, 255, 255, 0.12), transparent 34%),
+        linear-gradient(120deg, var(--volentra-hero-start) 0%, var(--volentra-hero-end) 100%);
+    border-radius: 12px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
     color: #FFFFFF;
     margin: 0 0 1.5rem;
-    padding: clamp(1.5rem, 4vw, 3rem);
+    padding: clamp(1.75rem, 4vw, 3rem);
 }
 .volentra-hero__eyebrow {
     color: var(--volentra-hero-eyebrow);
@@ -59,14 +76,93 @@ _THEME_CSS = Template("""
 .volentra-hero h1 {
     color: #FFFFFF;
     font-size: clamp(2rem, 4vw, 3.25rem);
+    font-weight: 700;
     line-height: 1.08;
     margin: 0;
 }
 .volentra-hero p {
     color: var(--volentra-hero-subtitle);
     font-size: 1.05rem;
+    line-height: 1.6;
     margin: 0.8rem 0 0;
     max-width: 48rem;
+}
+.volentra-application-table__wrapper {
+    border: 1px solid light-dark(#B9C9C4, #30433F);
+    border-radius: 12px;
+    overflow-x: auto;
+}
+.volentra-application-table {
+    border-collapse: separate;
+    border-spacing: 0;
+    color: light-dark(#142424, #E7F0EE);
+    font-size: 0.9rem;
+    table-layout: fixed;
+    width: 100%;
+}
+.volentra-application-table th,
+.volentra-application-table td {
+    overflow-wrap: anywhere;
+    padding: 0.8rem 1rem;
+    text-align: left;
+    vertical-align: middle;
+}
+.volentra-application-table thead th {
+    background: light-dark(#EAF1EF, #1B302D);
+    font-weight: 650;
+}
+.volentra-application-table tbody td {
+    border-top: 1px solid light-dark(#D5E1DD, #30433F);
+}
+.volentra-application-table tbody tr:hover td {
+    background: light-dark(#F7F9F8, #1B2B28);
+}
+@media (max-width: 640px) {
+    .volentra-application-table__wrapper {
+        border: 0;
+        overflow-x: visible;
+    }
+    .volentra-application-table,
+    .volentra-application-table tbody,
+    .volentra-application-table tr,
+    .volentra-application-table td {
+        display: block;
+        width: 100%;
+    }
+    .volentra-application-table thead {
+        clip: rect(0, 0, 0, 0);
+        clip-path: inset(50%);
+        height: 1px;
+        overflow: hidden;
+        position: absolute;
+        white-space: nowrap;
+        width: 1px;
+    }
+    .volentra-application-table tbody {
+        display: grid;
+        gap: 0.75rem;
+    }
+    .volentra-application-table tbody tr {
+        background: light-dark(#FFFFFF, #152321);
+        border: 1px solid light-dark(#B9C9C4, #30433F);
+        border-radius: 12px;
+        overflow: hidden;
+    }
+    .volentra-application-table tbody td {
+        border-top: 1px solid light-dark(#D5E1DD, #30433F);
+        display: grid;
+        gap: 0.75rem;
+        grid-template-columns: minmax(7rem, 0.45fr) minmax(0, 1fr);
+        padding: 0.75rem;
+    }
+    .volentra-application-table tbody td:first-child {
+        border-top: 0;
+    }
+    .volentra-application-table tbody td::before {
+        color: light-dark(#4B6661, #B0C2BE);
+        content: attr(data-label);
+        font-weight: 650;
+    }
 }
 .volentra-brand {
     color: var(--volentra-accent);

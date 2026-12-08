@@ -385,6 +385,7 @@ if current_ngo is None:
 
     if access_mode == "Access existing NGO profile":
         st.subheader("Access your NGO profile")
+        st.caption("Use the official email address linked to your organization.")
 
         with st.form("ngo_access_form", border=True):
             email = st.text_input(
@@ -394,6 +395,7 @@ if current_ngo is None:
             submitted = st.form_submit_button(
                 "Access NGO Profile",
                 type="primary",
+                width="stretch",
             )
 
             if submitted:
@@ -419,6 +421,7 @@ if current_ngo is None:
 
     else:
         st.subheader("NGO profile registration")
+        st.caption("Add your organization details to publish volunteer opportunities.")
 
         with st.form("ngo_profile_form", border=True):
             c1, c2 = st.columns(2)
@@ -438,6 +441,7 @@ if current_ngo is None:
             reg_submitted = st.form_submit_button(
                 "Save NGO Profile",
                 type="primary",
+                width="stretch",
             )
 
             if reg_submitted:

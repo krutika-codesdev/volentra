@@ -1,5 +1,10 @@
 [theme]
 font = "sans serif"
+headingFont = "sans serif"
+headingFontSizes = ["32px", "24px", "20px", "17px", "15px", "13px"]
+headingFontWeights = [700, 600, 600, 500, 500, 500]
+baseRadius = "12px"
+buttonRadius = "12px"
 
 [theme.light]
 primaryColor = "#0F5C5C"

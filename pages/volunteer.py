@@ -355,6 +355,7 @@ if current_vol is None:
 
     if access_mode == "Access existing profile":
         st.subheader("Access your volunteer profile")
+        st.caption("Use the email address linked to your volunteer account.")
 
         with st.form("volunteer_access_form", border=True):
             email = st.text_input(
@@ -364,6 +365,7 @@ if current_vol is None:
             submitted = st.form_submit_button(
                 "Access Profile",
                 type="primary",
+                width="stretch",
             )
 
             if submitted:
@@ -389,6 +391,9 @@ if current_vol is None:
 
     else:
         st.subheader("Volunteer registration")
+        st.caption(
+            "Create a profile to find opportunities that match your skills and interests."
+        )
 
         with st.form("volunteer_registration_form", border=True):
             c1, c2 = st.columns(2)
@@ -421,6 +426,7 @@ if current_vol is None:
             submitted = st.form_submit_button(
                 "Complete Registration",
                 type="primary",
+                width="stretch",
             )
 
             if submitted:
