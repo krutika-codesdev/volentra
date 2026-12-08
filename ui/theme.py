@@ -117,6 +117,53 @@ _THEME_CSS = Template("""
 .volentra-application-table tbody tr:hover td {
     background: light-dark(#F7F9F8, #1B2B28);
 }
+@media (max-width: 640px) {
+    .volentra-application-table__wrapper {
+        border: 0;
+        overflow-x: visible;
+    }
+    .volentra-application-table,
+    .volentra-application-table tbody,
+    .volentra-application-table tr,
+    .volentra-application-table td {
+        display: block;
+        width: 100%;
+    }
+    .volentra-application-table thead {
+        clip: rect(0, 0, 0, 0);
+        clip-path: inset(50%);
+        height: 1px;
+        overflow: hidden;
+        position: absolute;
+        white-space: nowrap;
+        width: 1px;
+    }
+    .volentra-application-table tbody {
+        display: grid;
+        gap: 0.75rem;
+    }
+    .volentra-application-table tbody tr {
+        background: light-dark(#FFFFFF, #152321);
+        border: 1px solid light-dark(#B9C9C4, #30433F);
+        border-radius: 12px;
+        overflow: hidden;
+    }
+    .volentra-application-table tbody td {
+        border-top: 1px solid light-dark(#D5E1DD, #30433F);
+        display: grid;
+        gap: 0.75rem;
+        grid-template-columns: minmax(7rem, 0.45fr) minmax(0, 1fr);
+        padding: 0.75rem;
+    }
+    .volentra-application-table tbody td:first-child {
+        border-top: 0;
+    }
+    .volentra-application-table tbody td::before {
+        color: light-dark(#4B6661, #B0C2BE);
+        content: attr(data-label);
+        font-weight: 650;
+    }
+}
 .volentra-brand {
     color: var(--volentra-accent);
     display: grid;

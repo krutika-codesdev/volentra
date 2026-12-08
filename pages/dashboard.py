@@ -18,6 +18,7 @@ from ui.theme import (
 inject_theme()
 render_sidebar_brand()
 
+db.init_db()
 connection = db.get_connection()
 try:
     dashboard_counts = dict(
@@ -218,10 +219,14 @@ if application_rows:
     application_table_rows = "".join(
         (
             "<tr>"
-            f"<td>{escape(str(application['Volunteer']))}</td>"
-            f"<td>{escape(str(application['Opportunity']))}</td>"
-            f"<td>{status_badge_html(application['Status'])}</td>"
-            f"<td>{escape(str(application['Last updated']))}</td>"
+            f'<td data-label="Volunteer">'
+            f'{escape(str(application["Volunteer"]))}</td>'
+            f'<td data-label="Opportunity">'
+            f'{escape(str(application["Opportunity"]))}</td>'
+            f'<td data-label="Status">'
+            f'{status_badge_html(application["Status"])}</td>'
+            f'<td data-label="Last updated">'
+            f'{escape(str(application["Last updated"]))}</td>'
             "</tr>"
         )
         for application in application_rows
