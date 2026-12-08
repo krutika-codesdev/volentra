@@ -1,0 +1,9 @@
+id,name,email,skills,interests,location,availability
+1,Aarav Sharma,aarav.sharma@example.com,"Python, data analysis, Excel","education, digital literacy",Bengaluru,Weekends
+2,Meera Iyer,meera.iyer@example.com,"teaching, communication, content writing","child education, community development",Bengaluru,Weekday evenings
+3,Kabir Rao,kabir.rao@example.com,"first aid, event coordination, teamwork","healthcare, public welfare",Mysuru,Weekends
+4,Ananya Das,ananya.das@example.com,"graphic design, social media, photography","environment, animal welfare",Bengaluru,Flexible
+5,Ishaan Patel,ishaan.patel@example.com,"web development, HTML, CSS, JavaScript","digital inclusion, education",Tumakuru,Weekday evenings
+6,Sara Khan,sara.khan@example.com,"research, communication, survey collection","women empowerment, public health",Bengaluru,Flexible
+7,Rohan Nair,rohan.nair@example.com,"logistics, event planning, fundraising","food distribution, community service",Mangaluru,Weekends
+8,Diya Sen,diya.sen@example.com,"tutoring, mathematics, mentoring","STEM education, youth development",Bengaluru,Weekday evenings

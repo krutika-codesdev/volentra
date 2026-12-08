@@ -1,3 +1,9 @@
+from backend.contribution_service import (
+    list_ngo_contributions,
+    mark_contribution_completed,
+    ContributionNotFoundError,
+)
+
 import re
 
 import streamlit as st
@@ -135,6 +141,57 @@ def fetch_ngo_by_id(ngo_id: int) -> dict | None:
         conn.close()
 
 
+def fetch_ngo_by_email(email: str) -> dict | None:
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT id
+            FROM ngos
+            WHERE lower(email) = lower(?)
+            """,
+            (email.strip(),),
+        ).fetchone()
+
+        if not row:
+            return None
+
+        return fetch_ngo_by_id(int(row["id"]))
+    finally:
+        conn.close()
+
+
+def update_ngo_profile(
+    ngo_id: int,
+    name: str,
+    location: str,
+    cause: str,
+    mission_description: str,
+) -> None:
+    conn = get_connection()
+    try:
+        with conn:
+            conn.execute(
+                """
+                UPDATE ngos
+                SET name = ?,
+                    location = ?,
+                    cause = ?,
+                    mission_description = ?
+                WHERE id = ?
+                """,
+                (
+                    name.strip(),
+                    location.strip(),
+                    cause,
+                    mission_description.strip(),
+                    ngo_id,
+                ),
+            )
+    finally:
+        conn.close()
+
+
 def create_opportunity(
     ngo_id: int,
     title: str,
@@ -229,6 +286,7 @@ def fetch_ngo_applications(ngo_id: int, ngo_cause: str) -> list[dict]:
                 a.opportunity_id,
                 a.status,
                 v.name AS volunteer_name,
+                v.email AS volunteer_email,
                 v.skills AS volunteer_skills,
                 v.interests AS volunteer_interests,
                 v.location AS volunteer_location,
@@ -276,6 +334,7 @@ def fetch_ngo_applications(ngo_id: int, ngo_cause: str) -> list[dict]:
                     "volunteer_id": row["volunteer_id"],
                     "opportunity_id": row["opportunity_id"],
                     "volunteer_name": row["volunteer_name"],
+                    "volunteer_email": row["volunteer_email"],
                     "status": row["status"],
                     "volunteer_skills": vol_profile["skills"],
                     "required_skills": opp_profile["required_skills"],
@@ -318,61 +377,202 @@ if st.session_state.current_ngo_id is not None:
         st.session_state.current_ngo_id = None
 
 if current_ngo is None:
-    st.subheader("NGO profile registration")
-    with st.form("ngo_profile_form", border=True):
-        c1, c2 = st.columns(2)
-        ngo_name = c1.text_input("Organization Name *")
-        contact_email = c2.text_input("Official email *", placeholder="name@organization.org")
-        ngo_location = c1.text_input("City / Location *", placeholder="e.g., Bengaluru")
-        primary_cause = c2.selectbox("Primary Cause *", CAUSE_OPTIONS)
-        ngo_description = st.text_area("Organization Mission & Description *")
+    access_mode = st.radio(
+        "Choose an option",
+        ["Register a new NGO", "Access existing NGO profile"],
+        horizontal=True,
+    )
 
-        reg_submitted = st.form_submit_button("Save NGO Profile", type="primary")
-        if reg_submitted:
-            ngo_name = ngo_name.strip()
-            contact_email = contact_email.strip()
-            ngo_location = ngo_location.strip()
-            ngo_description = ngo_description.strip()
-            if not ngo_name or not contact_email or not ngo_location or not ngo_description:
-                render_feedback("error", "Please complete all required fields.")
-            elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", contact_email):
-                render_feedback("error", "Enter a valid official email address.")
-            else:
-                ngo_id, is_new = register_or_load_ngo(
-                    name=ngo_name,
-                    email=contact_email,
-                    location=ngo_location,
-                    cause=primary_cause,
-                    mission_description=ngo_description,
-                )
-                st.session_state.current_ngo_id = ngo_id
-                st.session_state["ngo_feedback"] = (
-                    "success",
-                    "Organization profile saved."
-                    if is_new
-                    else "Welcome back. Your organization profile is ready.",
-                )
-                st.rerun()
+    if access_mode == "Access existing NGO profile":
+        st.subheader("Access your NGO profile")
+
+        with st.form("ngo_access_form", border=True):
+            email = st.text_input(
+                "Registered official email",
+                placeholder="name@organization.org",
+            )
+            submitted = st.form_submit_button(
+                "Access NGO Profile",
+                type="primary",
+            )
+
+            if submitted:
+                email = email.strip()
+
+                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+                    render_feedback("error", "Enter a valid official email address.")
+                else:
+                    ngo = fetch_ngo_by_email(email)
+
+                    if ngo is None:
+                        render_feedback(
+                            "error",
+                            "No NGO profile found with this email. Please register first.",
+                        )
+                    else:
+                        st.session_state.current_ngo_id = ngo["id"]
+                        st.session_state["ngo_feedback"] = (
+                            "success",
+                            "Welcome back. Your organization profile is ready.",
+                        )
+                        st.rerun()
+
+    else:
+        st.subheader("NGO profile registration")
+
+        with st.form("ngo_profile_form", border=True):
+            c1, c2 = st.columns(2)
+
+            ngo_name = c1.text_input("Organization Name *")
+            contact_email = c2.text_input(
+                "Official email *",
+                placeholder="name@organization.org",
+            )
+            ngo_location = c1.text_input(
+                "City / Location *",
+                placeholder="e.g., Bengaluru",
+            )
+            primary_cause = c2.selectbox("Primary Cause *", CAUSE_OPTIONS)
+            ngo_description = st.text_area("Organization Mission & Description *")
+
+            reg_submitted = st.form_submit_button(
+                "Save NGO Profile",
+                type="primary",
+            )
+
+            if reg_submitted:
+                ngo_name = ngo_name.strip()
+                contact_email = contact_email.strip()
+                ngo_location = ngo_location.strip()
+                ngo_description = ngo_description.strip()
+
+                if (
+                    not ngo_name
+                    or not contact_email
+                    or not ngo_location
+                    or not ngo_description
+                ):
+                    render_feedback("error", "Please complete all required fields.")
+
+                elif not re.fullmatch(
+                    r"[^@\s]+@[^@\s]+\.[^@\s]+",
+                    contact_email,
+                ):
+                    render_feedback("error", "Enter a valid official email address.")
+
+                elif fetch_ngo_by_email(contact_email) is not None:
+                    render_feedback(
+                        "error",
+                        "An NGO profile with this email already exists. "
+                        "Choose 'Access existing NGO profile' instead.",
+                    )
+                else:
+                    ngo_id, is_new = register_or_load_ngo(
+                        name=ngo_name,
+                        email=contact_email,
+                        location=ngo_location,
+                        cause=primary_cause,
+                        mission_description=ngo_description,
+                    )
+                    st.session_state.current_ngo_id = ngo_id
+                    st.session_state["ngo_feedback"] = (
+                        "success",
+                        "Organization profile saved."
+                        if is_new
+                        else "Welcome back. Your organization profile is ready.",
+                    )
+                    st.rerun()
 
 else:
-    header_col, action_col = st.columns([5, 1], vertical_alignment="center")
+    header_col, edit_col, action_col = st.columns(
+        [4, 1, 1],
+        vertical_alignment="center",
+    )
+
     with header_col:
         st.subheader(current_ngo["name"])
         st.caption(
-            f"{current_ngo['cause']} · {current_ngo['location']} · {current_ngo['contact_email']}"
+            f"{current_ngo['cause']} · "
+            f"{current_ngo['location']} · "
+            f"{current_ngo['contact_email']}"
         )
         st.markdown(
             cause_badge_html(current_ngo["cause"]),
             unsafe_allow_html=True,
         )
+
+    with edit_col:
+        if st.button("Edit Profile"):
+            st.session_state.edit_ngo_profile = (
+                not st.session_state.get("edit_ngo_profile", False)
+            )
+            st.rerun()
+
     with action_col:
         if st.button("Sign out", type="primary"):
             st.session_state.current_ngo_id = None
+            st.session_state.edit_ngo_profile = False
             st.session_state["ngo_feedback"] = (
                 "info",
                 "You have signed out of the NGO portal.",
             )
             st.rerun()
+
+    if st.session_state.get("edit_ngo_profile", False):
+        with st.expander("Edit your NGO profile", expanded=True):
+            with st.form("edit_ngo_profile_form", border=True):
+                name = st.text_input(
+                    "Organization Name *",
+                    value=current_ngo["name"],
+                )
+
+                location = st.text_input(
+                    "City / Location *",
+                    value=current_ngo["location"],
+                )
+
+                cause = st.selectbox(
+                    "Primary Cause *",
+                    CAUSE_OPTIONS,
+                    index=(
+                        CAUSE_OPTIONS.index(current_ngo["cause"])
+                        if current_ngo["cause"] in CAUSE_OPTIONS
+                        else 0
+                    ),
+                )
+
+                mission_description = st.text_area(
+                    "Organization Mission & Description *",
+                    value=current_ngo["description"],
+                )
+
+                submitted = st.form_submit_button(
+                    "Save Changes",
+                    type="primary",
+                )
+
+            if submitted:
+                name = name.strip()
+                location = location.strip()
+                mission_description = mission_description.strip()
+
+                if not name or not location or not mission_description:
+                    render_feedback("error", "Please complete all required fields.")
+                else:
+                    update_ngo_profile(
+                        ngo_id=current_ngo["id"],
+                        name=name,
+                        location=location,
+                        cause=cause,
+                        mission_description=mission_description,
+                    )
+
+                    st.session_state.edit_ngo_profile = False
+                    st.session_state["ngo_feedback"] = (
+                        "success",
+                        "NGO profile updated successfully.",
+                    )
+                    st.rerun()
 
     ngo_opps = fetch_ngo_opportunities(current_ngo["id"], current_ngo["cause"])
     ngo_applications = fetch_ngo_applications(current_ngo["id"], current_ngo["cause"])
@@ -456,6 +656,7 @@ else:
                 st.caption(f"Showing {len(filtered_ngo_opps)} of {len(ngo_opps)} opportunities.")
                 for start in range(0, len(filtered_ngo_opps), 2):
                     card_columns = st.columns(2)
+
                     for column, opportunity in zip(
                         card_columns,
                         filtered_ngo_opps[start : start + 2],
@@ -469,6 +670,7 @@ else:
                             key=lambda application: application["match_score"],
                             reverse=True,
                         )
+
                         with column:
                             with st.container(border=True, height="stretch"):
                                 st.markdown(f"#### {opportunity['title']}")
@@ -491,6 +693,7 @@ else:
                                     f"{opportunity['volunteer_count']} openings · "
                                     f"{len(opportunity_applications)} applications"
                                 )
+
                                 with st.expander(
                                     "Review applicants",
                                     icon=":material/group:",
@@ -506,6 +709,9 @@ else:
                                                 )
                                                 applicant_col.markdown(
                                                     f"**{application['volunteer_name']}**"
+                                                )
+                                                applicant_col.caption(
+                                                    f"Email: {application['volunteer_email']}"
                                                 )
                                                 applicant_col.markdown(
                                                     (
@@ -533,10 +739,12 @@ else:
                                                     current_status
                                                 )
                                                 has_transitions = len(allowed_choices) > 1
+
                                                 if not has_transitions:
                                                     applicant_col.caption(
                                                         "This application has a final status."
                                                     )
+
                                                 with status_col.form(
                                                     f"review_{opportunity['id']}_{application['id']}",
                                                     border=True,
@@ -548,6 +756,7 @@ else:
                                                         disabled=not has_transitions,
                                                         key=f"status_{opportunity['id']}_{application['id']}",
                                                     )
+
                                                     if st.form_submit_button(
                                                         "Save status",
                                                         type="primary",
@@ -562,13 +771,76 @@ else:
                                                             ApplicationNotFoundError,
                                                             ValueError,
                                                         ) as exc:
-                                                            render_feedback(
-                                                                "error",
-                                                                str(exc),
-                                                            )
+                                                            render_feedback("error", str(exc))
                                                         else:
                                                             st.session_state["ngo_feedback"] = (
                                                                 "success",
-                                                                f"{application['volunteer_name']}'s application is now {updated_application.status.value}.",
+                                                                f"{application['volunteer_name']}'s application "
+                                                                f"is now {updated_application.status.value}.",
                                                             )
                                                             st.rerun()
+
+    st.divider()
+    st.subheader("Contribution Review")
+
+    ngo_contributions = list_ngo_contributions(current_ngo["id"])
+
+    if not ngo_contributions:
+        st.caption("No volunteer contributions have been submitted yet.")
+    else:
+        pending_contributions = [
+            item for item in ngo_contributions
+            if item["completion_status"] == "Pending"
+        ]
+
+        completed_contributions = [
+            item for item in ngo_contributions
+            if item["completion_status"] == "Completed"
+        ]
+
+        with st.grid("auto", min_column_width=210, gap="small"):
+            render_kpi("Awaiting verification", len(pending_contributions))
+            render_kpi("Verified contributions", len(completed_contributions))
+
+        for contribution in ngo_contributions:
+            with st.container(border=True):
+                st.markdown(f"**{contribution['opportunity_title']}**")
+                st.caption(
+                    f"Volunteer: {contribution['volunteer_name']} · "
+                    f"{contribution['volunteer_email']}"
+                )
+                st.markdown(
+                    status_badge_html(contribution["completion_status"]),
+                    unsafe_allow_html=True,
+                )
+                st.write(
+                    f"**Hours contributed:** {contribution['hours_contributed']}"
+                )
+                st.write(
+                    f"**Activity:** {contribution['activity_description']}"
+                )
+
+                if contribution["completion_status"] == "Pending":
+                    if st.button(
+                        "Verify and Mark Completed",
+                        key=f"verify_{contribution['contribution_id']}",
+                        type="primary",
+                    ):
+                        try:
+                            mark_contribution_completed(
+                                contribution["contribution_id"],
+                                current_ngo["id"],
+                            )
+                        except ContributionNotFoundError as error:
+                            render_feedback("error", str(error))
+                        else:
+                            st.session_state["ngo_feedback"] = (
+                                "success",
+                                "Contribution verified successfully.",
+                            )
+                            st.rerun()
+
+                elif contribution["completed_at"]:
+                    st.caption(
+                        f"Verified at: {contribution['completed_at']}"
+                    )
