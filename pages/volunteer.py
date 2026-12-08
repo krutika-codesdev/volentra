@@ -10,14 +10,22 @@ import sqlite3
 
 import streamlit as st
 
-from database.db import get_connection, init_db
 from ai.matching_engine import recommend_opportunities
-
-st.set_page_config(
-    page_title="Volunteer Portal | Volentra",
-    page_icon=":material/volunteer_activism:",
-    layout="wide",
+from database.db import get_connection, init_db
+from ui.theme import (
+    cause_badge_html,
+    explanation_callout_html,
+    inject_theme,
+    match_badge_html,
+    render_hero,
+    render_feedback,
+    render_sidebar_brand,
+    skills_html,
+    status_badge_html,
 )
+
+inject_theme()
+render_sidebar_brand()
 
 SKILL_OPTIONS = [
     "Community Outreach",
@@ -189,6 +197,7 @@ def update_volunteer_profile(
     finally:
         conn.close()
 
+
 def fetch_opportunities() -> list[dict]:
     conn = get_connection()
     try:
@@ -269,6 +278,9 @@ def fetch_volunteer_applications(volunteer_id: int) -> list[dict]:
                 "ngo_location": row["ngo_location"] or "",
                 "status": row["status"],
                 "opportunity": {
+                    "id": row["opportunity_id"],
+                    "title": row["opportunity_title"],
+                    "description": row["description"] or "",
                     "required_skills": split_csv_field(row["required_skills"]),
                     "location": row["location"] or "",
                     "availability": row["availability"] or "Flexible",
@@ -321,9 +333,13 @@ def submit_application(volunteer_id: int, opportunity_id: int) -> bool:
 
 
 init_state()
-
-st.title("Volunteer Portal")
-st.caption("Complete your volunteer profile to discover matched opportunities and apply.")
+render_hero(
+    "Volunteer portal",
+    "Share your strengths, discover meaningful local work, and track every application.",
+)
+volunteer_feedback = st.session_state.pop("volunteer_feedback", None)
+if volunteer_feedback:
+    render_feedback(*volunteer_feedback)
 
 current_vol = None
 if st.session_state.current_volunteer_id is not None:
@@ -341,7 +357,7 @@ if current_vol is None:
     if access_mode == "Access existing profile":
         st.subheader("Access your volunteer profile")
 
-        with st.form("volunteer_access_form"):
+        with st.form("volunteer_access_form", border=True):
             email = st.text_input(
                 "Registered email address",
                 placeholder="you@example.com",
@@ -355,23 +371,27 @@ if current_vol is None:
                 email = email.strip()
 
                 if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-                    st.error("Enter a valid email address.")
+                    render_feedback("error", "Enter a valid email address.")
                 else:
                     volunteer = fetch_volunteer_by_email(email)
 
                     if volunteer is None:
-                        st.error(
-                            "No volunteer profile found with this email. "
-                            "Please register first."
+                        render_feedback(
+                            "error",
+                            "No volunteer profile found with this email. Please register first.",
                         )
                     else:
                         st.session_state.current_volunteer_id = volunteer["id"]
+                        st.session_state["volunteer_feedback"] = (
+                            "success",
+                            "Welcome back. Your volunteer profile is ready.",
+                        )
                         st.rerun()
 
     else:
         st.subheader("Volunteer registration")
 
-        with st.form("volunteer_registration_form"):
+        with st.form("volunteer_registration_form", border=True):
             c1, c2 = st.columns(2)
             name = c1.text_input("Full Name *")
             email = c2.text_input(
@@ -411,15 +431,16 @@ if current_vol is None:
                 location = location.strip()
 
                 if not name or not email or not location or not all_skills or not interests:
-                    st.error("Please complete all required fields.")
+                    render_feedback("error", "Please complete all required fields.")
 
                 elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-                    st.error("Enter a valid email address.")
+                    render_feedback("error", "Enter a valid email address.")
 
                 elif fetch_volunteer_by_email(email) is not None:
-                    st.error(
+                    render_feedback(
+                        "error",
                         "A profile with this email already exists. "
-                        "Choose 'Access existing profile' instead."
+                        "Choose 'Access existing profile' instead.",
                     )
 
                 else:
@@ -433,22 +454,24 @@ if current_vol is None:
                     )
 
                     st.session_state.current_volunteer_id = vol_id
+                    st.session_state["volunteer_feedback"] = (
+                        "success",
+                        "Registration complete. Your volunteer profile is ready.",
+                    )
                     st.rerun()
 
 else:
     opportunities = fetch_opportunities()
     volunteer_applications = fetch_volunteer_applications(current_vol["id"])
     applied_opp_ids = {a["opportunity_id"] for a in volunteer_applications}
-
     recommendations = recommend_opportunities(
         current_vol,
         opportunities,
-        top_n=len(opportunities),
+        top_n=max(len(opportunities), 1),
     )
-
     recommendations_by_id = {
-        item["opportunity_id"]: item
-        for item in recommendations
+        recommendation["opportunity_id"]: recommendation
+        for recommendation in recommendations
     }
 
     profile_col, edit_col, action_col = st.columns(
@@ -463,7 +486,10 @@ else:
             f"{current_vol['location']} · "
             f"{current_vol['availability']}"
         )
-        st.caption("Skills: " + ", ".join(current_vol["skills"]))
+        st.markdown(
+            skills_html(current_vol["skills"]),
+            unsafe_allow_html=True,
+        )
 
     with edit_col:
         if st.button("Edit Profile"):
@@ -473,21 +499,25 @@ else:
             st.rerun()
 
     with action_col:
-        if st.button("Sign out"):
+        if st.button("Sign out", type="primary"):
             st.session_state.current_volunteer_id = None
             st.session_state.edit_volunteer_profile = False
+            st.session_state["volunteer_feedback"] = (
+                "info",
+                "You have signed out of the volunteer portal.",
+            )
             st.rerun()
 
     if st.session_state.get("edit_volunteer_profile", False):
         with st.expander("Edit your volunteer profile", expanded=True):
-            with st.form("edit_volunteer_profile_form"):
+            with st.form("edit_volunteer_profile_form", border=True):
                 name = st.text_input(
                     "Full Name *",
                     value=current_vol["name"],
                 )
 
                 location = st.text_input(
-                   "City / Location *",
+                    "City / Location *",
                     value=current_vol["location"],
                 )
 
@@ -537,7 +567,7 @@ else:
                     location = location.strip()
 
                     if not name or not location or not all_skills or not interests:
-                        st.error("Please complete all required fields.")
+                        render_feedback("error", "Please complete all required fields.")
                     else:
                         update_volunteer_profile(
                             volunteer_id=current_vol["id"],
@@ -549,7 +579,10 @@ else:
                         )
 
                         st.session_state.edit_volunteer_profile = False
-                        st.success("Profile updated successfully.")
+                        st.session_state["volunteer_feedback"] = (
+                            "success",
+                            "Profile updated successfully.",
+                        )
                         st.rerun()
 
     discovery_tab, applications_tab = st.tabs(
@@ -584,7 +617,6 @@ else:
             if chosen_loc != "All" and chosen_loc.casefold() != "remote":
                 st.caption("Remote opportunities are also included in location results.")
 
-            
             filtered_opps = []
 
             for opp in opportunities:
@@ -618,22 +650,15 @@ else:
                     if keyword not in searchable_blob:
                         continue
 
-                # AI recommendation - outside the keyword condition
-                recommendation = recommendations_by_id.get(opp["id"])
-
-                if recommendation:
-                    filtered_opps.append(
-                        (
-                            opp["id"],
-                            recommendation["match_percentage"],
-                            opp,
-                            recommendation,
-                        )
+                filtered_opps.append(
+                    (opp["id"], recommendations_by_id[opp["id"]], opp)
                 )
 
-
             if sort_by == "Highest match":
-                filtered_opps.sort(key=lambda x: x[1], reverse=True)
+                filtered_opps.sort(
+                    key=lambda x: x[1]["match_score"],
+                    reverse=True,
+                )
             elif sort_by == "Most openings":
                 filtered_opps.sort(key=lambda x: x[2]["volunteer_count"], reverse=True)
             elif sort_by == "Newest first":
@@ -643,144 +668,5 @@ else:
             if not filtered_opps:
                 st.caption("Try changing your search or filters to see more opportunities.")
             else:
-                for _, score, opp, recommendation in filtered_opps:
-                    with st.container(border=True):
-                        top_left, top_right = st.columns([4, 1])
-                        with top_left:
-                            st.markdown(f"#### {opp['title']}")
-                            st.caption(
-                                f"{opp['ngo_name']} · {opp['location']} · {opp['availability']} · "
-                                f"Duration: {opp['duration']} · {opp['volunteer_count']} openings"
-                            )
-                        with top_right:
-                            st.metric("Match score", f"{score}%")
-
-                        st.write(opp["description"])
-                        st.caption(f"Why this matches: {recommendation['explanation']}")
-                        st.caption("Required skills: " + ", ".join(opp["required_skills"]))
-
-                        if opp["id"] in applied_opp_ids:
-                            st.button("Applied", key=f"applied_{opp['id']}", disabled=True)
-                        elif st.button("Apply", key=f"apply_{opp['id']}", type="primary"):
-                            created = submit_application(current_vol["id"], opp["id"])
-                            if not created:
-                                st.warning("You have already applied for this opportunity.")
-                            st.rerun()
-    with applications_tab:
-        st.subheader("My applications")
-
-        if not volunteer_applications:
-            st.caption("You haven't applied to any opportunities yet.")
-        else:
-            st.caption(
-                f"You have submitted {len(volunteer_applications)} application(s)."
-            )
-
-            application_rows = [
-                {
-                    "Opportunity": application["opportunity_title"],
-                    "Organization": application["ngo_name"],
-                    "NGO Email": application["ngo_email"],
-                    "NGO Location": application["ngo_location"],
-                    "Match score": (
-                        f"{recommendations_by_id[application['opportunity_id']]['match_percentage']}%"
-                        if application["opportunity_id"] in recommendations_by_id
-                        else "N/A"
-                    ),
-                    "Status": application["status"],
-                }
-                for application in volunteer_applications
-            ]
-
-            st.dataframe(
-                application_rows,
-                hide_index=True,
-                alt="Your volunteer applications and their current review status",
-            )
-
-            st.divider()
-            st.subheader("Record your contribution")
-
-            contributions = list_volunteer_contributions(current_vol["id"])
-            contribution_by_application = {
-                item["application_id"]: item for item in contributions
-            }
-
-            accepted_applications = [
-                application
-                for application in volunteer_applications
-                if application["status"] == "Accepted"
-            ]
-
-            if not accepted_applications:
-                st.info(
-                    "You can record your contribution once an NGO accepts your application."
-                )
-            else:
-                for application in accepted_applications:
-                    application_id = application["id"]
-                    existing = contribution_by_application.get(application_id)
-
-                    with st.container(border=True):
-                        st.markdown(
-                            f"**{application['opportunity_title']}**"
-                        )
-                        st.caption(application["ngo_name"])
-
-                        if existing:
-                            st.write(
-                                f"Hours submitted: {existing['hours_contributed']}"
-                            )
-                            st.write(
-                                f"Activity: {existing['activity_description']}"
-                            )
-                            st.write(
-                                f"Verification status: **{existing['completion_status']}**"
-                            )
-
-                            if existing["completed_at"]:
-                                st.caption(
-                                    f"Verified at: {existing['completed_at']}"
-                                )
-                        else:
-                            with st.form(
-                                f"contribution_form_{application_id}"
-                            ):
-                                hours = st.number_input(
-                                    "Hours contributed",
-                                    min_value=0.5,
-                                    max_value=1000.0,
-                                    value=1.0,
-                                    step=0.5,
-                                    key=f"hours_{application_id}",
-                                )
-
-                                description = st.text_area(
-                                    "Describe your volunteer activity",
-                                    placeholder="Explain the work you completed...",
-                                    key=f"description_{application_id}",
-                                )
-
-                                submitted = st.form_submit_button(
-                                    "Submit Contribution",
-                                    type="primary",
-                                )
-
-                                if submitted:
-                                    try:
-                                        submit_contribution(
-                                            application_id=application_id,
-                                            volunteer_id=current_vol["id"],
-                                            hours_contributed=hours,
-                                            activity_description=description,
-                                        )
-                                        st.success(
-                                            "Contribution submitted for NGO verification."
-                                        )
-                                        st.rerun()
-
-                                    except ContributionAlreadyExistsError as error:
-                                        st.warning(str(error))
-
-                                    except ValueError as error:
-                                        st.error(str(error))
+                for _, recommendation, opp in filtered_opps:
+                    with

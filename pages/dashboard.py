@@ -3,17 +3,17 @@
 import pandas as pd
 import streamlit as st
 
-from backend.application_service import (
-    APPLICATION_STATUSES,
-    ApplicationNotFoundError,
-    list_applications,
-    seed_sample_applications,
-    update_application_status,
-)
 from database import db
+from ui.theme import (
+    inject_theme,
+    render_hero,
+    render_kpi,
+    render_sidebar_brand,
+    status_badge_html,
+)
 
-
-applications = list_applications()
+inject_theme()
+render_sidebar_brand()
 
 connection = db.get_connection()
 try:
@@ -21,10 +21,8 @@ try:
         connection.execute(
             """
             SELECT
-                (SELECT COUNT(*) FROM opportunities) AS total_opportunities,
-                (SELECT COUNT(*) FROM volunteers) AS total_volunteers,
-                (SELECT COUNT(*) FROM ngos) AS total_ngos,
-                (SELECT COUNT(*) FROM contributions) AS total_contributions,
+                (SELECT COUNT(*) FROM opportunities) AS published_opportunities,
+                (SELECT COUNT(*) FROM applications) AS total_applications,
                 (
                     SELECT COUNT(*)
                     FROM contributions
@@ -84,115 +82,89 @@ try:
             """
         ).fetchall()
     ]
+    application_rows = [
+        dict(row)
+        for row in connection.execute(
+            """
+            SELECT
+                volunteers.name AS Volunteer,
+                opportunities.title AS Opportunity,
+                applications.status AS Status,
+                COALESCE(
+                    SUBSTR(application_metadata.updated_at, 1, 10),
+                    'Not available'
+                ) AS "Last updated"
+            FROM applications
+            JOIN volunteers ON volunteers.id = applications.volunteer_id
+            JOIN opportunities ON opportunities.id = applications.opportunity_id
+            LEFT JOIN application_metadata
+                ON application_metadata.application_id = applications.id
+            ORDER BY applications.id DESC
+            """
+        ).fetchall()
+    ]
+    status_rows = connection.execute(
+        """
+        SELECT status, COUNT(*) AS application_count
+        FROM applications
+        GROUP BY status
+        """
+    ).fetchall()
 finally:
     connection.close()
 
-database_is_empty = (
-    dashboard_counts["total_opportunities"] == 0
-    and dashboard_counts["total_volunteers"] == 0
-    and dashboard_counts["total_ngos"] == 0
-    and dashboard_counts["total_contributions"] == 0
-    and not applications
+render_hero(
+    "Impact dashboard",
+    "A clear view of volunteer engagement, published opportunities, and completed community work.",
+    eyebrow="Community impact, in focus",
 )
 
-st.title("Impact Dashboard")
-st.caption("A snapshot of volunteer engagement and opportunity activity.")
-
-status_notice = st.session_state.pop("dashboard_status_notice", None)
-if status_notice:
-    st.success(status_notice)
-
-if database_is_empty:
-    st.info("There is no database data to display yet.")
-    if st.button("Seed sample demo data"):
-        seed_sample_applications()
-        st.rerun()
-
-accepted_count = sum(
-    application.status.value == "Accepted" for application in applications
+metric_values = (
+    ("Published opportunities", dashboard_counts["published_opportunities"]),
+    ("Total applications", dashboard_counts["total_applications"]),
+    (
+        "Completed activities / verified contributions",
+        dashboard_counts["completed_activities"],
+    ),
+    (
+        "Completed volunteer hours",
+        f"{dashboard_counts['volunteer_hours']:,.15g}",
+    ),
 )
-metric_columns = st.columns(5)
-metric_columns[0].metric(
-    "Total Opportunities",
-    dashboard_counts["total_opportunities"],
-)
-metric_columns[1].metric("Total Applications", len(applications))
-metric_columns[2].metric("Accepted Applications", accepted_count)
-metric_columns[3].metric(
-    "Completed Activities",
-    dashboard_counts["completed_activities"],
-)
-metric_columns[4].metric(
-    "Completed Volunteer Hours",
-    f"{dashboard_counts['volunteer_hours']:,.15g}",
-)
-st.divider()
+with st.grid("auto", min_column_width=175, gap="small"):
+    for label, value in metric_values:
+        render_kpi(label, value)
 
-st.subheader("Application workflow")
-status_filter = st.selectbox(
-    "Filter applications by status",
-    options=("All statuses",) + APPLICATION_STATUSES,
-)
-
-if applications:
-    application_by_id = {
-        application.application_id: application for application in applications
-    }
-    workflow_columns = st.columns([2, 1, 1])
-    selected_application_id = workflow_columns[0].selectbox(
-        "Application",
-        options=list(application_by_id),
-        format_func=lambda application_id: (
-            f"{application_by_id[application_id].volunteer_name} — "
-            f"{application_by_id[application_id].opportunity_title} "
-            f"({application_by_id[application_id].status.value})"
-        ),
-    )
-    new_status = workflow_columns[1].selectbox(
-        "Change status to",
-        options=APPLICATION_STATUSES,
-        key="dashboard_new_application_status",
-    )
-
-    if workflow_columns[2].button("Update status", width="stretch"):
-        try:
-            updated_application = update_application_status(
-                selected_application_id,
-                new_status,
-            )
-        except (ApplicationNotFoundError, ValueError) as error:
-            st.error(str(error))
-        else:
-            st.session_state["dashboard_status_notice"] = (
-                f"{updated_application.volunteer_name}'s application is "
-                f"{updated_application.status.value}."
-            )
-            st.rerun()
-else:
-    st.info("No applications are available for status review.")
-
-status_counts = {
-    status: sum(application.status.value == status for application in applications)
-    for status in APPLICATION_STATUSES
-}
 chart_column, opportunity_column = st.columns([1, 1])
 with chart_column:
     st.subheader("Applications by status")
-    status_chart = pd.DataFrame(
-        [
-            {"Status": status, "Applications": count}
-            for status, count in status_counts.items()
-        ]
-    ).set_index("Status")
-    st.bar_chart(status_chart)
+    if status_rows:
+        status_counts = {
+            row["status"]: row["application_count"] for row in status_rows
+        }
+        status_chart = pd.DataFrame(
+            [
+                {"Status": status, "Applications": status_counts.get(status, 0)}
+                for status in ("Pending", "Accepted", "Rejected")
+            ]
+        )
+        st.bar_chart(
+            status_chart,
+            x="Status",
+            y="Applications",
+            color="#0F766E",
+        )
+    else:
+        st.info("No application records are available to chart yet.")
 
 with opportunity_column:
-    st.subheader("Opportunities")
+    st.subheader("Published Opportunities")
     if opportunity_rows:
         st.dataframe(
             pd.DataFrame(opportunity_rows),
             hide_index=True,
             width="stretch",
+            alt="Published opportunities and their application counts",
         )
     else:
         st.info("No opportunities have been published yet.")
@@ -203,31 +175,28 @@ if activity_rows:
         pd.DataFrame(activity_rows),
         hide_index=True,
         width="stretch",
+        alt="Recorded completed volunteer activities and contributed hours",
     )
 else:
     st.info("No completed volunteer activities have been recorded yet.")
 
-st.subheader("Application records")
-visible_applications = [
-    application
-    for application in applications
-    if status_filter == "All statuses"
-    or application.status.value == status_filter
-]
-if visible_applications:
-    application_rows = [
-        {
-            "Volunteer": application.volunteer_name,
-            "Opportunity": application.opportunity_title,
-            "Status": application.status.value,
-            "Last updated": application.updated_at.strftime("%Y-%m-%d"),
-        }
-        for application in visible_applications
-    ]
-    st.dataframe(
-        application_rows,
-        hide_index=True,
-        width="stretch",
-    )
+st.subheader("Application Records")
+if application_rows:
+    header_columns = st.columns([2, 2, 1, 1])
+    for column, heading in zip(
+        header_columns,
+        ("Volunteer", "Opportunity", "Status", "Last updated"),
+    ):
+        column.markdown(f"**{heading}**")
+
+    for application in application_rows:
+        row_columns = st.columns([2, 2, 1, 1], vertical_alignment="center")
+        row_columns[0].write(application["Volunteer"])
+        row_columns[1].write(application["Opportunity"])
+        row_columns[2].markdown(
+            status_badge_html(application["Status"]),
+            unsafe_allow_html=True,
+        )
+        row_columns[3].write(application["Last updated"])
 else:
-    st.info("No applications match this status filter.")
+    st.info("No application records are available yet.")
