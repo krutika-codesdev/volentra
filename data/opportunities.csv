@@ -1,0 +1,10 @@
+id,ngo_id,title,description,required_skills,location,availability,duration,volunteer_count
+1,1,Weekend Mathematics Tutor,"Help middle-school students strengthen mathematics fundamentals through small-group sessions.","tutoring, mathematics, mentoring, communication",Bengaluru,Weekends,3 hours per week,5
+2,1,Digital Literacy Volunteer,"Teach basic computer use, safe internet practices, and introductory digital skills to school students.","teaching, digital literacy, communication",Bengaluru,Weekday evenings,2 hours per week,4
+3,1,Learning Content Assistant,"Prepare simple worksheets and learning resources for after-school education programmes.","content writing, research, education",Remote,Flexible,4 hours per week,3
+4,2,Community Clean-up Volunteer,"Coordinate and participate in a neighbourhood clean-up and waste segregation awareness drive.","teamwork, event coordination, environmental awareness",Bengaluru,Weekends,One-day event,12
+5,2,Environmental Media Volunteer,"Create posters and social media posts encouraging residents to reduce waste and plant trees.","graphic design, social media, content creation",Remote,Flexible,3 hours per week,3
+6,3,Health Camp Support Volunteer,"Assist staff with registration, visitor guidance, and coordination during a community health camp.","first aid, communication, event coordination",Mysuru,Weekends,One-day event,8
+7,3,Public Health Survey Assistant,"Help collect community survey responses and organise basic public health outreach data.","research, survey collection, communication, data entry",Mysuru,Weekday evenings,2 weeks,4
+8,4,Digital Skills Mentor,"Mentor women learners in basic web skills and help them practise using digital tools.","web development, HTML, CSS, mentoring, communication",Bengaluru,Weekday evenings,2 hours per week,5
+9,4,Women’s Community Outreach Volunteer,"Support outreach sessions, participant communication, and event logistics for women empowerment programmes.","communication, logistics, event planning",Bengaluru,Flexible,4 hours per week,6
