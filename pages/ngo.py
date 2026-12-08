@@ -160,6 +160,7 @@ def fetch_ngo_by_email(email: str) -> dict | None:
     finally:
         conn.close()
 
+
 def update_ngo_profile(
     ngo_id: int,
     name: str,
@@ -189,6 +190,7 @@ def update_ngo_profile(
             )
     finally:
         conn.close()
+
 
 def create_opportunity(
     ngo_id: int,
@@ -409,6 +411,10 @@ if current_ngo is None:
                         )
                     else:
                         st.session_state.current_ngo_id = ngo["id"]
+                        st.session_state["ngo_feedback"] = (
+                            "success",
+                            "Welcome back. Your organization profile is ready.",
+                        )
                         st.rerun()
 
     else:
@@ -440,10 +446,20 @@ if current_ngo is None:
                 ngo_location = ngo_location.strip()
                 ngo_description = ngo_description.strip()
 
-                if not ngo_name or not contact_email or not ngo_location or not ngo_description:
+                if (
+                    not ngo_name
+                    or not contact_email
+                    or not ngo_location
+                    or not ngo_description
+                ):
                     render_feedback("error", "Please complete all required fields.")
-                elif not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", contact_email):
+
+                elif not re.fullmatch(
+                    r"[^@\s]+@[^@\s]+\.[^@\s]+",
+                    contact_email,
+                ):
                     render_feedback("error", "Enter a valid official email address.")
+
                 elif fetch_ngo_by_email(contact_email) is not None:
                     render_feedback(
                         "error",
@@ -504,7 +520,7 @@ else:
 
     if st.session_state.get("edit_ngo_profile", False):
         with st.expander("Edit your NGO profile", expanded=True):
-            with st.form("edit_ngo_profile_form"):
+            with st.form("edit_ngo_profile_form", border=True):
                 name = st.text_input(
                     "Organization Name *",
                     value=current_ngo["name"],
@@ -541,7 +557,7 @@ else:
                 mission_description = mission_description.strip()
 
                 if not name or not location or not mission_description:
-                    st.error("Please complete all required fields.")
+                    render_feedback("error", "Please complete all required fields.")
                 else:
                     update_ngo_profile(
                         ngo_id=current_ngo["id"],
@@ -552,7 +568,10 @@ else:
                     )
 
                     st.session_state.edit_ngo_profile = False
-                    st.success("NGO profile updated successfully.")
+                    st.session_state["ngo_feedback"] = (
+                        "success",
+                        "NGO profile updated successfully.",
+                    )
                     st.rerun()
 
     ngo_opps = fetch_ngo_opportunities(current_ngo["id"], current_ngo["cause"])
@@ -688,9 +707,11 @@ else:
                                                     [3, 2],
                                                     vertical_alignment="center",
                                                 )
-
                                                 applicant_col.markdown(
                                                     f"**{application['volunteer_name']}**"
+                                                )
+                                                applicant_col.caption(
+                                                    f"Email: {application['volunteer_email']}"
                                                 )
                                                 applicant_col.markdown(
                                                     (
@@ -711,14 +732,9 @@ else:
                                                     ),
                                                     unsafe_allow_html=True,
                                                 )
-                                                applicant_col.caption(
-                                                    f"Email: {application['volunteer_email']}"
-                                                )
-
                                                 current_status = application["status"]
                                                 if current_status not in APPLICATION_STATUSES:
                                                     current_status = ApplicationStatus.PENDING.value
-
                                                 allowed_choices = get_allowed_status_choices(
                                                     current_status
                                                 )
@@ -770,7 +786,7 @@ else:
     ngo_contributions = list_ngo_contributions(current_ngo["id"])
 
     if not ngo_contributions:
-        st.info("No volunteer contributions have been submitted yet.")
+        st.caption("No volunteer contributions have been submitted yet.")
     else:
         pending_contributions = [
             item for item in ngo_contributions
@@ -782,23 +798,26 @@ else:
             if item["completion_status"] == "Completed"
         ]
 
-        metric1, metric2 = st.columns(2)
-        metric1.metric("Awaiting verification", len(pending_contributions))
-        metric2.metric("Verified contributions", len(completed_contributions))
+        with st.grid("auto", min_column_width=210, gap="small"):
+            render_kpi("Awaiting verification", len(pending_contributions))
+            render_kpi("Verified contributions", len(completed_contributions))
 
         for contribution in ngo_contributions:
             with st.container(border=True):
                 st.markdown(f"**{contribution['opportunity_title']}**")
-                st.write(f"Volunteer: {contribution['volunteer_name']}")
-                st.caption(f"Email: {contribution['volunteer_email']}")
-                st.write(
-                    f"Hours contributed: {contribution['hours_contributed']}"
+                st.caption(
+                    f"Volunteer: {contribution['volunteer_name']} · "
+                    f"{contribution['volunteer_email']}"
+                )
+                st.markdown(
+                    status_badge_html(contribution["completion_status"]),
+                    unsafe_allow_html=True,
                 )
                 st.write(
-                    f"Activity: {contribution['activity_description']}"
+                    f"**Hours contributed:** {contribution['hours_contributed']}"
                 )
                 st.write(
-                    f"Status: **{contribution['completion_status']}**"
+                    f"**Activity:** {contribution['activity_description']}"
                 )
 
                 if contribution["completion_status"] == "Pending":
@@ -813,9 +832,12 @@ else:
                                 current_ngo["id"],
                             )
                         except ContributionNotFoundError as error:
-                            st.error(str(error))
+                            render_feedback("error", str(error))
                         else:
-                            st.success("Contribution verified successfully.")
+                            st.session_state["ngo_feedback"] = (
+                                "success",
+                                "Contribution verified successfully.",
+                            )
                             st.rerun()
 
                 elif contribution["completed_at"]:

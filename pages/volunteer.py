@@ -23,12 +23,6 @@ from ui.theme import (
     status_badge_html,
 )
 
-st.set_page_config(
-    page_title="Volunteer Portal | Volentra",
-    page_icon=":material/volunteer_activism:",
-    layout="wide",
-)
-
 inject_theme()
 render_sidebar_brand()
 
@@ -201,6 +195,7 @@ def update_volunteer_profile(
             )
     finally:
         conn.close()
+
 
 def fetch_opportunities() -> list[dict]:
     conn = get_connection()
@@ -386,6 +381,10 @@ if current_vol is None:
                         )
                     else:
                         st.session_state.current_volunteer_id = volunteer["id"]
+                        st.session_state["volunteer_feedback"] = (
+                            "success",
+                            "Welcome back. Your volunteer profile is ready.",
+                        )
                         st.rerun()
 
     else:
@@ -439,7 +438,8 @@ if current_vol is None:
                 elif fetch_volunteer_by_email(email) is not None:
                     render_feedback(
                         "error",
-                        "A profile with this email already exists. Choose 'Access existing profile' instead.",
+                        "A profile with this email already exists. "
+                        "Choose 'Access existing profile' instead.",
                     )
 
                 else:
@@ -472,9 +472,9 @@ else:
     )
 
     recommendations_by_id = {
-        item["opportunity_id"]: item
-        for item in recommendations
-    }
+    recommendation["opportunity_id"]: recommendation
+    for recommendation in recommendations
+}
 
     profile_col, edit_col, action_col = st.columns(
         [4, 1, 1],
@@ -488,7 +488,10 @@ else:
             f"{current_vol['location']} · "
             f"{current_vol['availability']}"
         )
-        st.caption("Skills: " + ", ".join(current_vol["skills"]))
+        st.markdown(
+            skills_html(current_vol["skills"]),
+            unsafe_allow_html=True,
+        )
 
     with edit_col:
         if st.button("Edit Profile"):
@@ -509,14 +512,14 @@ else:
 
     if st.session_state.get("edit_volunteer_profile", False):
         with st.expander("Edit your volunteer profile", expanded=True):
-            with st.form("edit_volunteer_profile_form"):
+            with st.form("edit_volunteer_profile_form", border=True):
                 name = st.text_input(
                     "Full Name *",
                     value=current_vol["name"],
                 )
 
                 location = st.text_input(
-                   "City / Location *",
+                    "City / Location *",
                     value=current_vol["location"],
                 )
 
@@ -566,7 +569,7 @@ else:
                     location = location.strip()
 
                     if not name or not location or not all_skills or not interests:
-                        st.error("Please complete all required fields.")
+                        render_feedback("error", "Please complete all required fields.")
                     else:
                         update_volunteer_profile(
                             volunteer_id=current_vol["id"],
@@ -578,7 +581,10 @@ else:
                         )
 
                         st.session_state.edit_volunteer_profile = False
-                        st.success("Profile updated successfully.")
+                        st.session_state["volunteer_feedback"] = (
+                            "success",
+                            "Profile updated successfully.",
+                        )
                         st.rerun()
 
     discovery_tab, applications_tab = st.tabs(
@@ -613,7 +619,6 @@ else:
             if chosen_loc != "All" and chosen_loc.casefold() != "remote":
                 st.caption("Remote opportunities are also included in location results.")
 
-            
             filtered_opps = []
 
             for opp in opportunities:
@@ -644,12 +649,14 @@ else:
                     if keyword not in searchable_blob:
                         continue
 
+
                 recommendation = recommendations_by_id.get(opp["id"])
 
                 if recommendation:
                     filtered_opps.append(
                         (opp["id"], recommendation, opp)
                     )
+
 
             if sort_by == "Highest match":
                 filtered_opps.sort(
@@ -738,6 +745,7 @@ else:
                                 )
                             )
                             st.rerun()
+
     with applications_tab:
         st.subheader("My applications")
 
@@ -745,38 +753,43 @@ else:
             st.caption("You haven't applied to any opportunities yet.")
 
         else:
-            st.caption(
-                f"You have submitted {len(volunteer_applications)} application(s)."
+            st.caption(f"You have submitted {len(volunteer_applications)} application(s).")
+
+            application_recommendations = recommend_opportunities(
+                current_vol,
+                [application["opportunity"] for application in volunteer_applications],
+                top_n=max(len(volunteer_applications), 1),
             )
+            application_recommendations_by_id = {
+                recommendation["opportunity_id"]: recommendation
+                for recommendation in application_recommendations
+            }
 
             for application in volunteer_applications:
-                recommendation = recommendations_by_id.get(
+                recommendation = application_recommendations_by_id.get(
                     application["opportunity_id"]
                 )
 
                 with st.container(border=True):
                     st.markdown(f"#### {application['opportunity_title']}")
-                    st.caption(application["ngo_name"])
-
-                    st.markdown(
-                        (
-                            '<div class="volentra-badges">'
-                            f"{match_badge_html(recommendation['match_score']) if recommendation else ''}"
-                            f"{status_badge_html(application['status'])}"
-                            f"{cause_badge_html(application['opportunity']['cause'])}"
-                            "</div>"
-                        ),
-                        unsafe_allow_html=True,
+                    st.caption(
+                        f"{application['ngo_name']} · "
+                        f"{application['ngo_email']} · "
+                        f"{application['ngo_location']}"
                     )
+
+                    badges = (
+                        '<div class="volentra-badges">'
+                        f"{match_badge_html(recommendation['match_score']) if recommendation else ''}"
+                        f"{status_badge_html(application['status'])}"
+                        f"{cause_badge_html(application['opportunity']['cause'])}"
+                        "</div>"
+                    )
+                    st.markdown(badges, unsafe_allow_html=True)
 
                     st.markdown(
                         skills_html(application["opportunity"]["required_skills"]),
                         unsafe_allow_html=True,
-                    )
-
-                    st.caption(
-                        f"NGO contact: {application['ngo_email']} · "
-                        f"{application['ngo_location']}"
                     )
 
                     if recommendation:
@@ -800,7 +813,7 @@ else:
             ]
 
             if not accepted_applications:
-                st.info(
+                st.caption(
                     "You can record your contribution once an NGO accepts your application."
                 )
             else:
@@ -815,14 +828,15 @@ else:
                         st.caption(application["ngo_name"])
 
                         if existing:
-                            st.write(
-                                f"Hours submitted: {existing['hours_contributed']}"
+                            st.markdown(
+                                status_badge_html(existing["completion_status"]),
+                                unsafe_allow_html=True,
                             )
                             st.write(
-                                f"Activity: {existing['activity_description']}"
+                                f"**Hours submitted:** {existing['hours_contributed']}"
                             )
                             st.write(
-                                f"Verification status: **{existing['completion_status']}**"
+                                f"**Activity:** {existing['activity_description']}"
                             )
 
                             if existing["completed_at"]:
@@ -831,7 +845,10 @@ else:
                                 )
 
                         else:
-                            with st.form(f"contribution_form_{application_id}"):
+                            with st.form(
+                                f"contribution_form_{application_id}",
+                                border=True,
+                            ):
                                 hours = st.number_input(
                                     "Hours contributed",
                                     min_value=0.5,
@@ -860,13 +877,14 @@ else:
                                             hours_contributed=hours,
                                             activity_description=description,
                                         )
-                                        st.success(
-                                            "Contribution submitted for NGO verification."
+                                        st.session_state["volunteer_feedback"] = (
+                                            "success",
+                                            "Contribution submitted for NGO verification.",
                                         )
                                         st.rerun()
 
                                     except ContributionAlreadyExistsError as error:
-                                        st.warning(str(error))
+                                        render_feedback("warning", str(error))
 
                                     except ValueError as error:
-                                        st.error(str(error))
+                                        render_feedback("error", str(error))
