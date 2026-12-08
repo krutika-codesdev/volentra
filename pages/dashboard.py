@@ -1,5 +1,8 @@
 """Impact overview for the Volentra volunteer-matching platform."""
 
+from html import escape
+
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -123,7 +126,7 @@ metric_values = (
     ("Published opportunities", dashboard_counts["published_opportunities"]),
     ("Total applications", dashboard_counts["total_applications"]),
     (
-        "Completed activities / verified contributions",
+        "Verified activities",
         dashboard_counts["completed_activities"],
     ),
     (
@@ -131,7 +134,7 @@ metric_values = (
         f"{dashboard_counts['volunteer_hours']:,.15g}",
     ),
 )
-with st.grid("auto", min_column_width=175, gap="small"):
+with st.grid(4, gap="small", wrap=False):
     for label, value in metric_values:
         render_kpi(label, value)
 
@@ -148,11 +151,29 @@ with chart_column:
                 for status in ("Pending", "Accepted", "Rejected")
             ]
         )
-        st.bar_chart(
-            status_chart,
-            x="Status",
-            y="Applications",
-            color="#0F766E",
+        status_chart_view = (
+            alt.Chart(status_chart)
+            .mark_bar(size=24)
+            .encode(
+                x=alt.X(
+                    "Status:N",
+                    sort=["Accepted", "Pending", "Rejected"],
+                    axis=alt.Axis(labelAngle=0, title=None),
+                ),
+                y=alt.Y(
+                    "Applications:Q",
+                    title="Applications",
+                    scale=alt.Scale(domainMin=0),
+                    axis=alt.Axis(tickMinStep=1),
+                ),
+                tooltip=["Status:N", "Applications:Q"],
+            )
+            .properties(height=200)
+        )
+        st.altair_chart(
+            status_chart_view,
+            width="stretch",
+            alt="Application counts by accepted, pending, and rejected status",
         )
     else:
         st.info("No application records are available to chart yet.")
@@ -164,6 +185,12 @@ with opportunity_column:
             pd.DataFrame(opportunity_rows),
             hide_index=True,
             width="stretch",
+            column_config={
+                "Applications": st.column_config.NumberColumn(
+                    "Applications",
+                    width="medium",
+                )
+            },
             alt="Published opportunities and their application counts",
         )
     else:
@@ -171,8 +198,14 @@ with opportunity_column:
 
 st.subheader("Completed Activities")
 if activity_rows:
+    activity_frame = pd.DataFrame(activity_rows)
+    activity_frame["Completed"] = (
+        pd.to_datetime(activity_frame["Completed"], errors="coerce")
+        .dt.strftime("%Y-%m-%d")
+        .fillna("Not available")
+    )
     st.dataframe(
-        pd.DataFrame(activity_rows),
+        activity_frame,
         hide_index=True,
         width="stretch",
         alt="Recorded completed volunteer activities and contributed hours",
@@ -182,21 +215,33 @@ else:
 
 st.subheader("Application Records")
 if application_rows:
-    header_columns = st.columns([2, 2, 1, 1])
-    for column, heading in zip(
-        header_columns,
-        ("Volunteer", "Opportunity", "Status", "Last updated"),
-    ):
-        column.markdown(f"**{heading}**")
-
-    for application in application_rows:
-        row_columns = st.columns([2, 2, 1, 1], vertical_alignment="center")
-        row_columns[0].write(application["Volunteer"])
-        row_columns[1].write(application["Opportunity"])
-        row_columns[2].markdown(
-            status_badge_html(application["Status"]),
-            unsafe_allow_html=True,
+    application_table_rows = "".join(
+        (
+            "<tr>"
+            f"<td>{escape(str(application['Volunteer']))}</td>"
+            f"<td>{escape(str(application['Opportunity']))}</td>"
+            f"<td>{status_badge_html(application['Status'])}</td>"
+            f"<td>{escape(str(application['Last updated']))}</td>"
+            "</tr>"
         )
-        row_columns[3].write(application["Last updated"])
+        for application in application_rows
+    )
+    st.markdown(
+        (
+            '<div class="volentra-application-table__wrapper">'
+            '<table class="volentra-application-table" '
+            'aria-label="Application records with volunteer, opportunity, status, '
+            'and last updated date">'
+            "<thead><tr>"
+            "<th scope=\"col\">Volunteer</th>"
+            "<th scope=\"col\">Opportunity</th>"
+            "<th scope=\"col\">Status</th>"
+            "<th scope=\"col\">Last updated</th>"
+            "</tr></thead>"
+            f"<tbody>{application_table_rows}</tbody>"
+            "</table></div>"
+        ),
+        unsafe_allow_html=True,
+    )
 else:
     st.info("No application records are available yet.")

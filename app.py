@@ -42,7 +42,7 @@ def render_home() -> None:
         eyebrow="A civic-tech platform for people-powered change",
     )
 
-    with st.grid("auto", min_column_width=220, gap="small"):
+    with st.grid(4, gap="small", wrap=False):
         for label, value in (
             ("Published opportunities", impact["opportunities"]),
             ("Partner NGOs", impact["ngos"]),
@@ -76,7 +76,7 @@ def render_home() -> None:
         ),
     )
     for column, (title, description, page, icon, link_label) in zip(
-        st.columns(3),
+        st.columns(3, gap="medium", vertical_alignment="top"),
         portal_cards,
     ):
         with column:
