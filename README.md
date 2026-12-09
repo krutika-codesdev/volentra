@@ -257,8 +257,8 @@ The existing tests cover:
 | S. No. | Name | SRN | Responsibility |
 |---:|---|---|---|
 | 1 | MARUTHI L | R25EF141 | Volunteer and NGO Portals |
-| 2 | KARTHIK K S | DCET2600471 | Database Architecture and ER Diagram |
-| 3 | KASHYAP KUMAR M GHATKE | DCET2600465 | Application Workflow and Impact Dashboard |
+| 2 | KARTHIK K S | R26EF816 | Database Architecture and ER Diagram |
+| 3 | KASHYAP KUMAR M GHATKE | R26EF817 | Application Workflow and Impact Dashboard |
 | 4 | JYOTHIKA S ANGADI | R25EM038 | AI Matching and Testing |
 | 5 | KRUTIKA P MOHANTY | R25EQ036 | Team Lead, Project Proposal, README and Documentation Integration |
 
